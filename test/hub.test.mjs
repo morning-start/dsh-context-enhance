@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadCatalog } from '../src/host/catalog.js'
 import { createHub, ROW_ID } from '../src/host/hub.js'
+import { defaultScopeDefinitions } from '../src/host/scopes/index.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const { providers } = loadCatalog(root)
@@ -15,7 +16,15 @@ const { providers } = loadCatalog(root)
  * lookup, live agents with their own scoped skills/tools registries, and
  * settings.update() that writes config state and emits loader/volatile-update.
  */
-function createEnv({ serverList = [], externalTools = [], settingsAvailable = true, initialEnabled = {}, idleTtlMs = 40 } = {}) {
+function createEnv({
+  serverList = [],
+  externalTools = [],
+  settingsAvailable = true,
+  initialEnabled = {},
+  idleTtlMs = 40,
+  providers: providerList = providers,
+  scopeDefinitions,
+} = {}) {
   const configState = { enabled: { ...initialEnabled } }
   const servers = new Map(serverList.map(server => [
     server.name,
@@ -102,7 +111,7 @@ function createEnv({ serverList = [], externalTools = [], settingsAvailable = tr
 
   const config = { enabled: { get: () => configState.enabled } }
   env.hub = createHub({
-    ctx, config, providers, version: '0.1.0', idleTtlMs,
+    ctx, config, providers: providerList, version: '0.1.0', idleTtlMs, scopeDefinitions,
     createScope: (_context, agent) => ({
       ctx: { skills: agent.ctx.skills, tools: agent.ctx.tools },
       dispose: async () => {},
@@ -201,6 +210,9 @@ test('enabling global codegraph is lazy: skills register, no MCP starts until a 
   assert.equal(view.enabled, true)
   assert.equal(view.phase, 'waiting')
   assert.equal(view.mcpSource, null)
+  assert.deepEqual(view.presentation.badge, { en: 'Global', zh: '全局' })
+  assert.equal(view.presentation.waiting.zh, '已开启 · 会话使用时启动')
+  assert.equal(view.presentation.showSkillsLoaded, true)
   assert.equal(env.registered.size, 0, 'the switch alone must not spawn an MCP process')
   assert.equal(env.globalSkills.size, 1)
   const skill = env.globalSkills.get('codegraph-explore')
@@ -328,6 +340,9 @@ test('a project provider starts nothing from its switch; it waits for a session 
   assert.equal(view.scope, 'project')
   assert.equal(view.enabled, true)
   assert.equal(view.phase, 'waiting')
+  assert.deepEqual(view.presentation.badge, { en: 'Project-level', zh: '项目级' })
+  assert.equal(view.presentation.waiting.zh, '已开启 · 按会话项目根启动')
+  assert.equal(view.presentation.showDetailWhenActive, true)
   assert.deepEqual(view.instances, [])
   assert.equal(view.toolCount, null)
   assert.equal(env.registered.size, 0)
@@ -619,4 +634,79 @@ test('the settings service being unavailable refuses writes with a clear error',
   await env.hub.reconcile()
   await assert.rejects(() => env.hub.setEnabled('codegraph', true), error => error.code === 'SETTINGS_UNAVAILABLE' && error.status === 503)
   await env.dispose()
+})
+
+test('a new scope strategy plugs into the hub with its own lifecycle and localized labels', async () => {
+  let activations = 0
+  let shutdowns = 0
+  const customScope = {
+    id: 'custom',
+    create({ host }) {
+      return {
+        scope: 'custom',
+        presentation: {
+          badge: { en: 'Lab mode', zh: '实验模式' },
+          waiting: { en: 'Enabled · lab waiting', zh: '已开启 · 实验等待' },
+          detail: { en: 'Custom loading detail', zh: '实验加载说明' },
+          ready: { en: 'Lab ready · {count} items', zh: '实验就绪 · {count} 项' },
+          showDetailWhenActive: false,
+          showSkillsLoaded: false,
+        },
+        reconcile() {},
+        activate(agent, state) {
+          assert.ok(state.scope, 'the hub still supplies an agent scope')
+          if (host.enabledOf('lab')) activations += 1
+        },
+        onAgentCreated() {},
+        onAgentDisposed() {},
+        retry() {},
+        view() {
+          if (!host.enabledOf('lab')) return { phase: 'off', mcpSource: null }
+          return activations > 0
+            ? { phase: 'ready', toolCount: 3, mcpSource: 'custom' }
+            : { phase: 'waiting', mcpSource: 'custom' }
+        },
+        shutdown() { shutdowns += 1 },
+      }
+    },
+  }
+  const customProvider = {
+    id: 'lab',
+    scope: 'custom',
+    name: { en: 'Lab', zh: '实验室' },
+    description: { en: 'A custom loading policy', zh: '自定义加载策略' },
+    serverName: 'lab',
+    mcp: { transport: 'stdio', command: 'lab-mcp' },
+    skills: [],
+  }
+  const env = createEnv({
+    providers: [customProvider],
+    scopeDefinitions: [...defaultScopeDefinitions, customScope],
+  })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    let state = await env.hub.setEnabled('lab', true)
+    let view = state.providers.find(provider => provider.id === 'lab')
+    assert.equal(view.scope, 'custom')
+    assert.deepEqual(view.presentation.badge, { en: 'Lab mode', zh: '实验模式' })
+    assert.equal(view.presentation.waiting.zh, '已开启 · 实验等待')
+    assert.equal(view.phase, 'waiting')
+    assert.equal(activations, 0)
+
+    const agent = env.addAgent('a', '/tmp/lab')
+    env.claim(agent)
+    assert.equal(activations, 1)
+    view = env.hub.state().providers.find(provider => provider.id === 'lab')
+    assert.equal(view.phase, 'ready')
+    assert.equal(view.toolCount, 3)
+    assert.equal(view.mcpSource, 'custom')
+
+    state = await env.hub.setEnabled('lab', false)
+    view = state.providers.find(provider => provider.id === 'lab')
+    assert.equal(view.phase, 'off')
+  } finally {
+    await env.dispose()
+  }
+  assert.equal(shutdowns, 1, 'the hub shuts down every registered strategy')
 })

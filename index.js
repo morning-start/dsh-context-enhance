@@ -6,8 +6,8 @@
  * Shipped providers live in ./providers; adding another one needs no change to
  * this file (see docs/PROVIDERS.md). The selected providers are kept in the
  * plugin's volatile Config so flipping a switch updates live registrations
- * without remounting the plugin. Global providers start with their switch;
- * project-scoped providers start per session workspace root instead.
+ * without remounting the plugin. Loading is lazy: a provider starts only when
+ * a session takes a model turn, according to its scope's loading strategy.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

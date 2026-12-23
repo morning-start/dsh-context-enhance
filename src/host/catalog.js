@@ -9,6 +9,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseFrontmatter } from './frontmatter.js'
+import { defaultScopeDefinitions, resolveScope } from './scopes/index.js'
 
 export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
 export const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
@@ -111,17 +112,11 @@ function loadProvider(providerDir, id) {
   if (mcp.transport !== 'stdio' && mcp.transport !== 'streamable-http') {
     throw new Error(`provider "${id}" mcp.transport must be "stdio" or "streamable-http"`)
   }
-  if (manifest.scope !== undefined && manifest.scope !== 'global' && manifest.scope !== 'project') {
-    throw new Error(`provider "${id}" scope must be "global" or "project"`)
-  }
-  const scope = manifest.scope === 'project' ? 'project' : 'global'
-  if (scope === 'project' && mcp.transport !== 'stdio') {
-    throw new Error(`provider "${id}" uses project scope, which requires the stdio transport`)
-  }
-  const projectRoot = scope === 'project' ? textOr(manifest.projectRoot, 'cwd') : undefined
-  if (projectRoot !== undefined && !['cwd', 'git', 'serena'].includes(projectRoot)) {
-    throw new Error(`provider "${id}" projectRoot must be "cwd", "git" or "serena"`)
-  }
+  const scope = resolveScope(manifest.scope, id)
+  const definition = defaultScopeDefinitions.find(candidate => candidate.id === scope)
+  const scopeFields = typeof definition?.normalizeManifest === 'function'
+    ? definition.normalizeManifest(manifest, id)
+    : {}
 
   const skills = loadSkills(providerDir, id, manifest)
 
@@ -135,7 +130,7 @@ function loadProvider(providerDir, id) {
     requirements: manifest.requirements === undefined ? undefined : localized(manifest.requirements, 'requirements', id),
     serverName,
     scope,
-    projectRoot,
+    ...scopeFields,
     mcp,
     skillNote: typeof manifest.skillNote === 'string'
       ? manifest.skillNote

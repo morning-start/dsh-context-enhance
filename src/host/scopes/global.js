@@ -1,0 +1,287 @@
+/**
+ * Global loading strategy.
+ *
+ * One provider has at most one host-wide MCP instance. Enabling the provider
+ * only registers its skills and reserves a server name; the process starts on
+ * the first session turn that needs it and is shared by every session. The
+ * instance is stopped after the last session releases it and the idle TTL has
+ * passed. An already running external MCP server with the preferred name is
+ * reused and never stopped by the hub.
+ */
+import { buildSkillRegistration } from '../skills.js'
+import { HubError } from '../errors.js'
+import { fallbackServerName, loc, messageOf, summarizeStatus } from './shared.js'
+
+export const globalScopeId = 'global'
+
+export const globalPresentation = {
+  badge: loc('Global', '全局'),
+  waiting: loc('Enabled · starts when a session uses it', '已开启 · 会话使用时启动'),
+  detail: loc(
+    'One global MCP instance shared by all sessions; starts on the first model turn after enabling and is reclaimed when idle.',
+    '全局只保留一个 MCP 实例，所有会话共享；开启后的首个模型回合才启动，空闲后自动回收。',
+  ),
+  ready: loc('MCP connected · {count} tools', 'MCP 已连接 · {count} 个工具'),
+  readyNoCount: loc('MCP connected', 'MCP 已连接'),
+  showDetailWhenActive: false,
+  showSkillsLoaded: true,
+}
+
+export function createGlobalScope({ host, providers }) {
+  const { ctx, idleTtlMs } = host
+
+  /** provider id -> registration record. */
+  const records = new Map()
+  let disposed = false
+
+  const warn = host.warn
+  const enabledOf = id => host.enabledOf(id)
+
+  /** Names of the tools currently visible from the global (unscoped) tool registry. */
+  function toolNames() {
+    return host.toolNames()
+  }
+
+  function hasServerTools(names, serverName) {
+    const prefix = `mcp__${serverName}__`
+    return names.some(name => name.startsWith(prefix))
+  }
+
+  /**
+   * Is another MCP server already serving this name?
+   *
+   * Two kinds must be detected:
+   *  - an entry the manager knows (`mcpManager.list()`): a configured row
+   *    (connectors / a `dsh-mcp-manager` servers config) or a registration by
+   *    another plugin;
+   *  - a standalone `@deepseek-ai/dsh-mcp-client` row, which the manager does
+   *    NOT list. Its live tools (`mcp__<name>__*`) are the reliable evidence.
+   *
+   * Disabled rows and retained records after removal do not count as serving.
+   */
+  function isReusableExternal(serverName) {
+    let entry
+    try { entry = ctx.mcpManager.list().find(candidate => candidate.name === serverName) } catch { entry = undefined }
+    if (entry !== undefined) {
+      if (entry.configured === true) return entry.status?.state !== 'disabled'
+      if (['connected', 'connecting', 'reconnecting', 'waiting-credentials', 'waiting-authorization'].includes(entry.status?.state)) return true
+    }
+    return hasServerTools(toolNames(), serverName)
+  }
+
+  /**
+   * Register a global provider's skills and choose its MCP name, but do NOT
+   * start the MCP server: a global instance starts lazily on the first session
+   * turn that needs the provider.
+   */
+  function plan(provider) {
+    const rec = {
+      id: provider.id,
+      serverName: provider.serverName,
+      source: 'hub',
+      mcpDisposer: undefined,
+      skillDisposers: [],
+      error: null,
+      warnings: [],
+      users: new Set(),
+      idleTimer: null,
+    }
+    records.set(provider.id, rec)
+
+    try {
+      if (isReusableExternal(provider.serverName)) {
+        // Already served by another MCP row/process: reuse it when a turn needs it.
+        rec.source = 'external'
+        rec.serverName = provider.serverName
+      } else {
+        let list = []
+        try { list = ctx.mcpManager.list() } catch (error) { warn(`[context-enhance] could not list MCP servers: ${messageOf(error)}`) }
+        const taken = new Set(list.map(entry => entry.name))
+        if (taken.has(provider.serverName)) {
+          // The preferred name is occupied by something we cannot reuse (for
+          // example a disabled configured row or a retained record). Leave it
+          // alone and register under a free neighbour instead.
+          rec.serverName = fallbackServerName(provider.serverName, taken)
+        }
+      }
+    } catch (error) {
+      rec.error = `MCP 注册失败：${messageOf(error)}`
+    }
+
+    for (const skill of provider.skills) {
+      try {
+        const dispose = ctx.skills.register(buildSkillRegistration(provider, skill, rec.serverName))
+        rec.skillDisposers.push(dispose)
+      } catch (error) {
+        rec.warnings.push(`技能 ${skill.name} 注册失败：${messageOf(error)}`)
+      }
+    }
+    return rec
+  }
+
+  function scheduleIdle(rec) {
+    if (disposed || rec.users.size > 0 || rec.source === 'external' || rec.mcpDisposer === undefined) return
+    if (rec.idleTimer !== null && rec.idleTimer !== undefined) return
+    rec.idleTimer = setTimeout(() => {
+      rec.idleTimer = null
+      if (rec.users.size === 0 && !disposed && rec.mcpDisposer !== undefined) void stopInstance(rec)
+    }, idleTtlMs)
+    if (typeof rec.idleTimer.unref === 'function') rec.idleTimer.unref()
+  }
+
+  async function stopInstance(rec) {
+    if (rec.idleTimer !== null && rec.idleTimer !== undefined) {
+      clearTimeout(rec.idleTimer)
+      rec.idleTimer = null
+    }
+    if (rec.mcpDisposer !== undefined) {
+      const dispose = rec.mcpDisposer
+      rec.mcpDisposer = undefined
+      try { await dispose() } catch (error) { warn(`[context-enhance] MCP unmount failed for ${rec.id}: ${messageOf(error)}`) }
+    }
+  }
+
+  /** First use: start the single global instance (or reuse the external one) and count this session. */
+  function ensure(provider, agent) {
+    let rec = records.get(provider.id)
+    if (rec === undefined) rec = plan(provider)
+    if (agent !== undefined) rec.users.add(agent)
+    if (rec.idleTimer !== null && rec.idleTimer !== undefined) {
+      clearTimeout(rec.idleTimer)
+      rec.idleTimer = null
+    }
+    if (rec.source === 'external' && !isReusableExternal(rec.serverName)) {
+      // The external server vanished while idle: fall back to our own instance.
+      rec.source = 'hub'
+      rec.serverName = provider.serverName
+      rec.mcpDisposer = undefined
+    }
+    if (rec.error === null && rec.source !== 'external' && rec.mcpDisposer === undefined) {
+      try {
+        rec.mcpDisposer = ctx.mcpManager.register(rec.serverName, host.buildEntry(provider))
+      } catch (error) {
+        rec.error = `MCP 注册失败：${messageOf(error)}`
+      }
+    }
+    return rec
+  }
+
+  async function stopProvider(id) {
+    const rec = records.get(id)
+    if (rec === undefined) return
+    records.delete(id)
+    await stopInstance(rec)
+    rec.users.clear()
+    for (const dispose of rec.skillDisposers.reverse()) {
+      try { await dispose() } catch (error) { warn(`[context-enhance] skill unmount failed for ${id}: ${messageOf(error)}`) }
+    }
+  }
+
+  /** Reconcile enabled state: plan enabled providers and unload disabled ones. */
+  async function reconcile() {
+    for (const provider of providers) {
+      if (disposed) return
+      const want = enabledOf(provider.id)
+      const rec = records.get(provider.id)
+      if (!want) {
+        if (rec !== undefined) await stopProvider(provider.id)
+        continue
+      }
+      if (rec === undefined) {
+        plan(provider)
+        continue
+      }
+      if (rec.source === 'external' && !isReusableExternal(rec.serverName)) {
+        await stopProvider(provider.id)
+        plan(provider)
+      }
+    }
+  }
+
+  /** A session starts a model turn: start/reuse every enabled global provider for it. */
+  function activate(agent) {
+    if (disposed) return
+    for (const provider of providers) {
+      if (enabledOf(provider.id)) ensure(provider, agent)
+    }
+  }
+
+  function onAgentDisposed(agent) {
+    for (const rec of records.values()) {
+      if (rec.users.delete(agent)) scheduleIdle(rec)
+    }
+  }
+
+  async function retry(provider) {
+    const rec = records.get(provider.id)
+    if (rec?.source === 'external') {
+      try {
+        await ctx.mcpManager.restart(rec.serverName)
+      } catch (error) {
+        throw new HubError('RETRY_FAILED', `重试失败：${messageOf(error)}`, 500)
+      }
+      return
+    }
+    const users = rec === undefined ? [] : [...rec.users]
+    await stopProvider(provider.id)
+    await reconcile()
+    for (const agent of users) {
+      if (disposed) return
+      activate(agent)
+    }
+  }
+
+  /** View fields for one provider (the hub adds the catalog/base fields). */
+  function view(provider, { byName, tools }) {
+    const result = { serverName: provider.serverName, mcpSource: null }
+    const rec = records.get(provider.id)
+    if (!enabledOf(provider.id)) return result
+
+    result.serverName = rec?.serverName ?? provider.serverName
+    result.mcpSource = rec === undefined ? null : (rec.source === 'external' ? 'external' : (rec.mcpDisposer !== undefined ? 'hub' : null))
+    if (rec === undefined) { result.phase = 'waiting'; return result }
+
+    result.warnings = [...rec.warnings]
+    if (rec.error !== null) {
+      result.phase = 'error'
+      result.message = rec.error
+      return result
+    }
+    if (rec.source !== 'external' && rec.mcpDisposer === undefined) {
+      // Enabled and ready to start, but no session has used it yet (or the idle
+      // grace period ended). Nothing is running for this provider right now.
+      result.phase = 'waiting'
+      return result
+    }
+    const entry = byName.get(rec.serverName)
+    if (entry === undefined && rec.source === 'external') {
+      // A standalone mcp-client row is not in mcpManager.list(); its tools are
+      // the only status source we have for it.
+      const prefix = `mcp__${rec.serverName}__`
+      const count = tools.filter(name => name.startsWith(prefix)).length
+      if (count > 0) { result.phase = 'ready'; result.toolCount = count } else result.phase = 'reconnecting'
+      return result
+    }
+    const summary = summarizeStatus(entry?.status)
+    result.phase = summary.phase
+    if (summary.toolCount !== undefined) result.toolCount = summary.toolCount
+    if (summary.message !== undefined) result.message = summary.message
+    return result
+  }
+
+  async function shutdown() {
+    disposed = true
+    for (const id of [...records.keys()]) await stopProvider(id)
+  }
+
+  return {
+    scope: globalScopeId,
+    presentation: globalPresentation,
+    reconcile,
+    activate,
+    onAgentDisposed,
+    retry,
+    view,
+    shutdown,
+  }
+}

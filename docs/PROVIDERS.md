@@ -21,7 +21,7 @@ providers/
 | `id` | 是 | 必须与文件夹名一致；小写字母、数字、`-`。也是配置 `enabled` 的键 |
 | `name` | 是 | 显示名。字符串，或 `{ "en": "...", "zh": "..." }` |
 | `description` | 是 | 一句话说明「是什么 + 带来什么」。字符串或 `{ en, zh }` |
-| `scope` | 否 | `"global"`（默认）或 `"project"`；决定进程何时启动、工具/技能对哪些会话可见。设置页卡片会显示「全局」/「项目级」徽标 |
+| `scope` | 否 | 选择加载策略：内置 `"global"`（默认）或 `"project"`；决定进程何时启动、工具/技能对哪些会话可见。卡片上的范围徽标（「全局」/「项目级」）与加载说明也由该策略提供 |
 | `projectRoot` | 否 | 仅 `scope: "project"`：从会话工作目录向上解析项目根的方式——`"cwd"`（默认，直接使用 cwd）、`"git"`（最近的 `.git`）、`"serena"`（最近的 `.serena/project.yml` 或 `.git`）；找不到标记时回退到 cwd |
 | `homepage` | 否 | 上游仓库地址，卡片上的外链 |
 | `upstreamVersion` | 否 | 适配/测试过的上游版本，卡片展示为 `适配版本 v…` |
@@ -31,7 +31,13 @@ providers/
 | `skills` | 否 | `{ "dir": "skills", "namePrefix": "sidegraph-" }`；扫描 `dir` 下每个含 `SKILL.md` 的子目录 |
 | `skillNote` | 否 | 注册每个技能时前置到正文的说明；支持 `{{server}}` 占位符（替换为本次实际 serverName 中的值） |
 
-### `scope` 的两种模式
+### 内置加载策略
+
+加载策略把「什么时候启动、实例怎么共享、技能和工具放在哪一层、卡片显示什么标签」
+收在一个独立的模块里（`src/host/scopes/<scope>.js`）。Hub 只按 `provider.scope`
+把生命周期事件路由给对应策略，Client 只渲染策略返回的 `presentation` 文案，不再写
+`scope === 'project'` 这类判断。**新增一个普通 Provider 只需选已有 `scope`，仍然不用改
+Host / Client 代码。**
 
 - **`global`**：全局只保留**一个** MCP 实例；打开开关**不启动进程**，只把技能注册到全局层
   （所有会话可见），并确定实例名。任意会话首次发起模型回合（`agent/inbox/claimed` /
@@ -45,6 +51,34 @@ providers/
   技能注册到该会话的 Agent 作用域，其它项目实例的工具通过 `tools.restrict({ deny })` 对它
   隐藏。会话中途切换 cwd 时，下一次 `agent/pre-step` 会重新绑定。要求
   `mcp.transport === "stdio"`，`cwd` 由插件设为解析后的项目根。
+
+### 新增一种加载策略
+
+1. 在 `src/host/scopes/` 新增一个模块，导出工厂和 `presentation`；
+2. 在 `src/host/scopes/index.js` 的 `defaultScopeDefinitions` 里登记 `{ id, create,
+   normalizeManifest? }`。
+
+策略工厂签名为 `create({ host, providers })`，返回对象需包含：
+
+| 字段 | 作用 |
+|---|---|
+| `scope` | 策略 id |
+| `presentation` | 设置卡片的 `badge` / `waiting` / `detail` / `ready`（各自是 `{ en, zh }` 文本，`ready` 可含 `{count}` / `{projects}` 占位符）以及 `showDetailWhenActive`、`showSkillsLoaded` 两个展示开关 |
+| `reconcile()` | 根据启用状态准备 / 卸载；开关只改状态，不应在这里启动进程 |
+| `activate(agent, state)` | 会话首次模型回合时调用；`state.scope` 是该会话的 Agent 作用域 |
+| `onAgentCreated?(agent, state)` / `onAgentDisposed?(agent, state)` | 可选的会话创建 / 释放钩子 |
+| `retry(provider)` | 「重试连接」按钮的恢复逻辑 |
+| `view(provider, { byName, tools })` | 只返回该策略负责的状态字段；Hub 会与基础字段（含 `presentation`）合并 |
+| `shutdown()` | 插件卸载 / 开关关闭后的清理 |
+
+`host` 提供 `ctx`（策略通过它访问 `mcpManager`、`skills` 等服务）、`idleTtlMs`、
+`enabledOf(id)`、`warn(...)`、`toolNames()`、`buildEntry(provider, overrides?)` 与
+`agentState(agent)`。`normalizeManifest(manifest, id)` 可选，用于校验并提取该策略独有的
+清单字段；catalog 会把它返回的字段并入 Provider 对象。
+
+这样，新策略的范围徽标、等待/就绪状态文案（中英）会随 `state.providers[].presentation`
+自动到达设置页，Client 无需新增分支或翻译键。Hub 的 `scopeDefinitions` 选项也可注入自定义
+策略（单元测试用这个入口验证了无需改 Hub 即可接入新 scope）。
 
 ### `mcp` 字段
 

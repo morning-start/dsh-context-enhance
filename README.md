@@ -4,8 +4,8 @@
 > 接口已改名为 `dsh-context-enhance` / `context-enhance`。
 
 DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph、Sidegraph、Serena 这类
-"给会话补上下文"的项目做成可勾选的 Provider。每个 Provider 有一个**作用范围标签**（设置卡片
-红框处的徽标）：
+"给会话补上下文"的项目做成可勾选的 Provider。每个 Provider 选择一种**加载策略**，设置卡片上的
+范围徽标与加载说明由该策略一并提供：
 
 | 标签 | 含义 | 内置示例 |
 |---|---|---|
@@ -19,7 +19,9 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
 ## 功能
 
 - **按 Provider 开关**：每张卡片一个开关，同时管理该项目的 MCP 服务与技能组。
-- **全局 / 项目级**：卡片标题旁的徽标标注范围；项目级不需要在设置页填目录。
+- **标签随策略走**：范围徽标（全局 / 项目级）、等待与就绪状态文案都在策略的 `presentation`
+  里（中英双语），随 `state.providers[].presentation` 返回；设置页只负责渲染，不再按
+  `scope` 硬编码文案。项目级不需要在设置页填目录。
 - **懒加载**：打开开关只写配置并注册零成本的技能清单（全局技能 / 会话作用域技能），**不启动
   MCP 进程**。仅打开/恢复一个会话也不会启动；在会话首次发起模型回合
   （`agent/inbox/claimed`，`agent/pre-step` 兜底）时才按需启动，并在会话释放后空闲回收。
@@ -39,6 +41,9 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
   `loader/volatile-update` 后对账。
 - **目录数据驱动**：Provider 的范围、项目根解析方式、MCP 启动方式、技能目录都在
   `providers/<id>/provider.json`；见 [docs/PROVIDERS.md](docs/PROVIDERS.md)。
+- **加载策略可插拔**：全局 / 项目级分别位于 `src/host/scopes/global.js` /
+  `project.js`；新增一种加载方式只需新增一个策略模块并在
+  `src/host/scopes/index.js` 注册，Hub 与设置页都不用改。
 - **中英双语**：插件元数据、设置页界面与 Provider 描述均有 `en` / `zh`。
 
 ## 内置 Provider
@@ -115,6 +120,11 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
 
 字段说明、校验规则与示例见 [docs/PROVIDERS.md](docs/PROVIDERS.md)。
 
+如果新增的不是 Provider，而是一种**新的加载方式**：在 `src/host/scopes/` 加一个策略模块
+（生命周期钩子 + 中英 `presentation`），再登记到 `src/host/scopes/index.js` 即可；Hub 只负责
+把事件路由给对应策略并合并视图，设置页只渲染策略给的标签与状态文案。接口说明见
+[docs/PROVIDERS.md](docs/PROVIDERS.md#新增一种加载策略)。
+
 > 发布后的包不会自动热更新：新增 Provider 后要发新版本（或本地链接开发时重新加载插件 /
 > 重启宿主）。Provider 只决定"怎么启动 MCP、附带哪些技能"，不执行任意插件代码。
 
@@ -122,11 +132,15 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
 
 ```
 index.js                       Host 入口：inject skills/mcpManager/tools + dsh-scope，Config（enabled，volatile）
-src/host/catalog.js            读取 providers/*/provider.json 与技能（scope / projectRoot / 坏定义进 problems）
+src/host/catalog.js            读取 providers/*/provider.json 与技能（scope 校验与专属字段交给策略注册表）
 src/host/frontmatter.js        SKILL.md 的轻量 front matter 解析（无运行时依赖）
-src/host/hub.js                对账：全局 Provider 单例 + 项目级按项目根的实例池 / 会话绑定 / 空闲回收
+src/host/hub.js                生命周期事件路由 + 策略装配 + 状态合并；不按 scope 写分支
+src/host/scopes/index.js       加载策略注册表（global / project）；策略自带 presentation 标签
+src/host/scopes/global.js      全局策略：单实例、外部复用、懒启动、空闲回收
+src/host/scopes/project.js     项目级策略：项目根实例池、会话绑定、工具/技能隔离、哈希实例名
+src/host/scopes/shared.js      策略共用工具：MCP 条目构建、状态归一化、中英文案
 src/host/http.js               /api/context-enhance/state（GET）、/toggle、/retry（POST，需登录）
-client.js                      设置页：范围徽标、卡片、开关、状态轮询、中英文本地化
+client.js                      设置页：渲染策略提供的徽标/状态文案、卡片、开关、状态轮询
 providers/                    CodeGraph / Serena / Sidegraph 的清单、技能与许可证声明
 scripts/check.mjs              不依赖宿主的静态自检
 test/                          node --test 单元测试
@@ -135,16 +149,23 @@ test/                          node --test 单元测试
 - **配置**：`Config = Schema.object({ enabled: dict(boolean) })`，`.volatile()` 由 `dsh-settings`
   投影；设置页通过 Host 的 `ctx.settings.update('dsh-context-enhance', …)` 写入。旧版的
   `roots` 字段已不再使用（配置里残留也不会报错）。
-- **全局 Provider**：`planGlobalProvider()` 在启用时确定名字并把技能用 `ctx.skills.register()`
-  注册到全局层，但**不启动 MCP**；`ensureGlobalInstance()` 在会话首次回合（`agent/inbox/claimed`
-  或 `agent/pre-step`）调用 `ctx.mcpManager.register(name, entry)` 启动唯一实例，并记录使用者。
+- **加载策略注册表**：`src/host/scopes/index.js` 暴露 `defaultScopeDefinitions`
+  （`{ id, create, normalizeManifest? }`）与 `resolveScope()`。Hub 用注册表把 Provider 分组、
+  创建策略，再把每个策略的 `view()` 合并进 Provider 状态；`presentation`（徽标、等待 / 就绪
+  文案、是否展示详情与已载入技能数）也由策略提供，并随 `state.providers[].presentation`
+  返回。新增一种加载方式不改 Hub / Client。清单校验和 scope 专属字段提取走
+  `normalizeManifest()`；`scopeDefinitions` 选项可注入测试用策略或额外策略。
+- **全局策略**（`src/host/scopes/global.js`）：`plan()` 在启用时确定名字并把技能用
+  `ctx.skills.register()` 注册到全局层，但**不启动 MCP**；`ensure()` 在会话首次回合
+  （`agent/inbox/claimed` 或 `agent/pre-step`）调用 `ctx.mcpManager.register(name, entry)`
+  启动唯一实例，并记录使用者。
   同名外部 MCP（包括独立的 `@deepseek-ai/dsh-mcp-client` 行，按已注册的 `mcp__<name>__*` 工具
   判断）会被复用，禁用行时用 `<name>-enhance` 备用名。`rec.users` 为空的全局实例 5 分钟后停止
   （技能保留）；下次使用再启动。
-- **项目级 Provider**：
-  - 会话生命周期：`agent/created` 只登记 Agent，不绑定/不启动；`agent/inbox/claimed`（回合开始）
-    和 `agent/pre-step` 调用 `activateAgent()` 绑定启用中的 Provider 并启动实例；`agent/disposed`
-    释放；并在插件启动时扫描 `ctx.agents.list()` 登记已有会话（不启动）。切换目录在下一次
+- **项目级策略**（`src/host/scopes/project.js`）：
+  - 会话生命周期：`agent/created` 只登记绑定状态，不绑定/不启动；`agent/inbox/claimed`（回合开始）
+    和 `agent/pre-step` 由 Hub 调用策略的 `activate()` 绑定启用中的 Provider 并启动实例；
+    `agent/disposed` 释放；Hub 启动时扫描 `ctx.agents.list()` 登记已有会话（不启动）。切换目录在下一次
     `agent/pre-step` 重新绑定。
   - 项目根：`realpath` 规范化后向上查找 provider 的 `projectRoot` 标记，Windows 下池键忽略大小写。
   - 实例名：`<provider.serverName>-<sha256(providerId \0 key) 前 12 位>`，保证不同项目/Provider
@@ -158,9 +179,13 @@ test/                          node --test 单元测试
     - 其它项目实例的工具用该作用域的 `tools.restrict({ deny: [工具名…] })` 隐藏；每次
       `mcpManager.watch` 状态变化或绑定变化时重建 deny 列表并重新应用。
     - 同一项目根的多个会话各自有技能注册，但共享同一个 MCP 实例与连接。
-  - 引用计数：`instance.users` 是使用该实例的 live agent 集合；最后一个释放后 5 分钟
+   - 引用计数：`inst.users` 是使用该实例的 live agent 集合；最后一个释放后 5 分钟
     （`DEFAULT_IDLE_TTL_MS`）卸载；开关关闭/插件卸载立即清理所有定时器并卸载。重新开启开关后
     状态回到「等待使用」，已有会话也要等到下一次模型回合才重新启动实例。
+- **策略共用的表现层**：Client 不再按 `scope` 选择文案，而是读取每个 Provider 的
+  `presentation.badge` / `waiting` / `detail` / `ready` / `readyNoCount`（`{ en, zh }`），并
+  用 `showDetailWhenActive`、`showSkillsLoaded` 决定详情与技能计数的显示位置。新增策略或语言
+  只需改策略模块。
 - **设置页 API**：`/api/context-enhance/state`（GET）、`/toggle`、`/retry`（POST JSON，同源 +
   已登录会话）。状态每 1.5 秒轮询一次，仅在存在开始/重连/等待使用的 Provider 时运行。
 
@@ -239,7 +264,14 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
   `mcp__serena-63e2…__*` + `mcp__sidegraph-de1c…__*`（49 个工具、15 个技能），`projB` 会话
   只看到 `mcp__serena-d2c9…__*` + `mcp__sidegraph-c9bc…__*`（49 个工具、15 个技能）；关闭
   Provider 后这些工具与技能计数归 0。本次懒加载改造未改这层逻辑（单元测试覆盖）。
-- 本地：`npm test` **23/23**；`node scripts/check.mjs` 通过；`dsh_project_check` 12/12；
+- **加载策略抽象后的复验**：重新加载 `enhance` 沙盒后，设置页 3 张卡片的徽标仍为
+  CodeGraph「全局」、Serena / Sidegraph「项目级」；`/api/context-enhance/state` 的每个
+  Provider 都带 `presentation`（徽标、等待 / 详情文案、`showDetailWhenActive`、
+  `showSkillsLoaded`）。只打开 CodeGraph / Sidegraph 的开关时，两者状态都是 `waiting`：
+  CodeGraph `mcpSource: null`，Sidegraph `instances: []`；页面分别显示
+  「已开启 · 会话使用时启动」「已开启 · 按会话项目根启动」。关闭后均回到 `off`。
+  本次复验未重新执行真实模型回合（启动/复用/回收生命周期由单元测试覆盖）。
+- 本地：`npm test` **24/24**；`node scripts/check.mjs` 通过；`dsh_project_check` 12/12；
   `dsh_plugin_check` 0 fail、2 个预期 warn。
 
 尚未验证（如实说明）：英文界面与深色主题下的观感、模型在真实对话中实际调用的结果、首个模型
