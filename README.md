@@ -393,15 +393,14 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
   回到 `off`、实例数为 0。自动 pre-execute 拒绝大文件读取、post-execute 调 `ctx_index` 并
   替换为大结果指针的行为由单元测试验证；真实模型回合中未触发大文件读取 / 大结果替换，因此
   自动拦截在真实回合中的行为仍未验证（已验证真实 MCP 启动与会话级作用域）。
-- 本地：`npm test` **26/26**；`node scripts/check.mjs` 通过；`dsh_project_check` 12/12；
+- 本地：`npm test` **28/28**；`node scripts/check.mjs` 通过；`dsh_project_check` 12/12；
   `dsh_plugin_check` 0 fail、2 个预期 warn。
 
-尚未验证（如实说明）：英文界面与深色主题下的观感、模型在真实对话中实际调用的结果、首个模型
-请求是否已包含刚启动的 MCP 工具（工具捕获在连接完成前发生，通常下一次模型步骤 / 下一回合
-才出现，技能是同步注册的）、Serena 符号操作实际调用的语言服务器、真实等待 5 分钟的空闲回收
+尚未验证（如实说明）：首个模型请求是否已包含刚启动的 MCP 工具（工具捕获在连接完成前发生，
+通常下一次模型步骤 / 下一回合才出现，技能是同步注册的）、Serena 符号操作实际调用的
+语言服务器、真实等待 5 分钟的空闲回收
   （单元测试用缩短的 TTL 验证了同样路径）、真实桌面 profile 里对已有 CodeGraph 独立行的复用
-  （只有单元测试）、Context Mode 的自动 pre/post 工具管线在真实模型回合中的触发与
-  `ctx_index` / `ctx_search` 实际往返（目前只有单元测试覆盖）、npm 发布后的安装。
+  （只有单元测试）、从 npm 安装后的运行、真实模型回合中溢出触发压缩的状态块注入。
 
 ### Context Mode 第二阶段（会话生命周期 / 统计 / 可调阈值）
 
@@ -423,6 +422,26 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
   驱动接受、真实压缩（含溢出重试）后的状态块注入，以及设置页统计行与「高级设置」的视觉/交互
   （本环境没有可驱动的浏览器）；真实会话里 `ctx_execute` 触发的大结果替换与 `ctx_search` 往返。
   这些路径目前由单元测试、类型签名核对和上游包集成探针覆盖。
+
+### 真实模型回合与设置页复验（在 0.2.0 发布前）
+
+沙盒 `enhance`（端口 3101，`projB` 会话）中实际发送了三轮真实请求：
+
+1. **整文件读取拦截**：`read bigtest.txt`（25892 字节）被拒绝，模型收到含
+   `ctx_execute` 示例的拒绝原因后改用 `read(offset=1,limit=400)` 与
+   `mcp__…__ctx_execute`，正确回答 400 行、第 250 行内容；`state.stats.intercepted` 变为 1。
+2. **大结果外置 + 搜索往返**：让模型用 shell 执行 `cat bigtest.txt`。工具输出 26292 字节被
+   替换成指针（来源 `context-enhance:pwsh:call_…`），模型调用 `ctx_search` 搜回尾部并答出
+   最后一行 `LINE-0400`；`stats` 为 `indexed: 1, indexedBytes: 26292, savedBytes: 25950`。
+3. **压缩与恢复**：发送 `/compact` 成功压缩 37 条历史（约 16334 tokens）；下一条消息进入步骤
+   时模型明确复述了注入的 `<context_mode_state>` 块中的 `now:` 行；`stats` 为
+   `compactions: 1, resumed: 1`。另让模型列出可用工具，确认 `ctx_resume` 在工具列表中
+   （`ctx_upgrade` / `ctx_doctor` 仍被隐藏）。
+
+设置页复验：中文界面卡片显示「已节省约 25.3 KB · 拦截 2 次 · 索引 1 次 · 压缩后恢复 1 次」；
+「高级设置」三项输入可见，修改 `readDenyBytes` 为 8192 并保存后 `state.limits` 立即更新，
+再改回 16384 恢复默认；切到英文 + 深色主题后显示
+「Saved about 25.3 KB · 1 intercepted · 1 indexed」与英文高级设置，保存/显示均正常。
 
 ## 许可
 

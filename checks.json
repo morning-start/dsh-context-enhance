@@ -49,6 +49,7 @@
         "dsh-checks.json",
         "market.json",
         ".github/workflows/release.yml",
+        ".github/workflows/ci.yml",
         ".dsh-sandbox.json"
       ]
     },

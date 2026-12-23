@@ -82,6 +82,12 @@ jobs:
         run: |
           node -e "const m=require('./package.json'); if(!m.dsh?.bundle?.patch) { console.error('no dsh.bundle.patch: dsh plugin add would refuse this'); process.exit(1) }"
 
+      - name: Unit tests
+        run: npm test
+
+      - name: Catalog and manifest checks
+        run: node scripts/check.mjs
+
       # Optional gate: present only in repositories that ship this toolkit's
       # scripts. A plain plugin package has no scripts/ and skips both steps.
       - name: Readiness check (when the toolkit is present)
@@ -125,6 +131,15 @@ jobs:
           fi
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
+          # A version can only be published once. If it already exists in the
+          # registry (for example this tag was pushed after a local bootstrap
+          # publish), skip the publish and let the release step continue.
+          encoded=$(node -p "require('./package.json').name.replace('/', '%2f')")
+          if curl -fsS "https://registry.npmjs.org/${encoded}/${version}" >/dev/null 2>&1; then
+            echo "$name@$version is already in the registry; skipping npm publish"
+            echo "SKIPPED_PUBLISH=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
           if [ -n "$NPM_TOKEN" ]; then
             echo "publishing with the NPM_TOKEN secret"
             export NODE_AUTH_TOKEN="$NPM_TOKEN"
@@ -155,9 +170,6 @@ jobs:
             echo "::error::publishing with the NPM_TOKEN secret failed; the token may be expired or lack publish rights for $name. See the npm output above."
           else
             echo "::error::the registry did not accept this job's OIDC identity. Either add an NPM_TOKEN secret, or configure a Trusted Publisher on npmjs.com -> the package -> Settings -> Trusted Publisher -> GitHub Actions with workflow filename release.yml. Until one of those exists npm treats the publish as anonymous and answers 404."
-          fi
-          exit 1
-            echo "::error::publishing $name@$version failed; see the npm output above."
           fi
           exit 1
 
