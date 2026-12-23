@@ -23,7 +23,7 @@ providers/
 | `description` | 是 | 一句话说明「是什么 + 带来什么」。字符串或 `{ en, zh }` |
 | `scope` | 否 | 选择加载策略：内置 `"global"`（默认）或 `"project"`；决定进程何时启动、工具/技能对哪些会话可见。卡片上的范围徽标（「全局」/「项目级」）与加载说明也由该策略提供 |
 | `projectRoot` | 否 | 仅 `scope: "project"`：从会话工作目录向上解析项目根的方式——`"cwd"`（默认，直接使用 cwd）、`"git"`（最近的 `.git`）、`"serena"`（最近的 `.serena/project.yml` 或 `.git`）；找不到标记时回退到 cwd |
-| `homepage` | 否 | 上游仓库地址，卡片上的外链 |
+| `homepage` | 否 | 上游仓库或官网地址；设置页卡片标题旁显示外链图标，点击在新标签页打开 |
 | `upstreamVersion` | 否 | 适配/测试过的上游版本，卡片展示为 `适配版本 v…` |
 | `requirements` | 否 | 前置条件说明（字符串或 `{ en, zh }`），显示在卡片上 |
 | `serverName` | 否 | MCP 服务的基础名（默认 = `id`）；`[A-Za-z0-9_-]{1,32}`。全局 Provider 直接使用它（必要时 `-enhance` 备用名）；项目级实例为 `<serverName>-<12 位哈希>` |

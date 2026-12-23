@@ -19,6 +19,8 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
 ## 功能
 
 - **按 Provider 开关**：每张卡片一个开关，同时管理该项目的 MCP 服务与技能组。
+- **原始仓库 / 官网入口**：卡片标题旁有一个外链图标，指向清单的 `homepage`，在新标签页打开；
+  图标带本地化的 `aria-label` 与悬停提示。
 - **标签随策略走**：范围徽标（全局 / 项目级）、等待与就绪状态文案都在策略的 `presentation`
   里（中英双语），随 `state.providers[].presentation` 返回；设置页只负责渲染，不再按
   `scope` 硬编码文案。项目级不需要在设置页填目录。

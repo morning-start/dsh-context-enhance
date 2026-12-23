@@ -22,8 +22,8 @@ window.__ModuleLoader__.load({
       'page.note': 'Switches take effect for new model turns. After enabling a provider, its MCP server starts on the session\'s first model turn according to its loading policy. Loading policies decide instance scope and visibility; idle instances are reclaimed automatically.',
       'page.loading': 'Reading providers…',
       'badge.skills': '{count} skills',
-      'meta.source': 'Source',
       'meta.tested': 'tested with',
+      'link.homepage': 'Open the upstream repository or website for {name}',
       'action.enable': 'Enable {name}',
       'action.disable': 'Disable {name}',
       'action.retry': 'Retry connection',
@@ -57,8 +57,8 @@ window.__ModuleLoader__.load({
       'page.note': '开关对新发起的模型回合生效。启用 Provider 后，MCP 服务在会话首次发起模型回合时按其加载策略启动。加载策略决定实例范围与会话可见性；空闲实例会自动回收。',
       'page.loading': '正在读取 Provider…',
       'badge.skills': '{count} 个技能',
-      'meta.source': '上游仓库',
       'meta.tested': '适配版本',
+      'link.homepage': '打开 {name} 的原始仓库或官网',
       'action.enable': '开启 {name}',
       'action.disable': '关闭 {name}',
       'action.retry': '重试连接',
@@ -113,7 +113,25 @@ window.__ModuleLoader__.load({
 }
 .ce-card-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
 .ce-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ce-card-title-group { display: inline-flex; align-items: center; gap: 3px; }
 .ce-card-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 22px; }
+.ce-homepage-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--dsw-alias-label-tertiary);
+  text-decoration: none;
+  transition: color .15s ease, background-color .15s ease;
+}
+.ce-homepage-link:hover {
+  color: var(--dsw-alias-brand-text, var(--dsw-alias-brand-primary));
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.ce-homepage-link:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
+.ce-homepage-link svg { display: block; width: 14px; height: 14px; }
 .ce-badge {
   display: inline-flex;
   align-items: center;
@@ -133,9 +151,6 @@ window.__ModuleLoader__.load({
 }
 .ce-card-desc { margin: 0; color: var(--dsw-alias-label-primary); }
 .ce-card-meta { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
-.ce-link { color: var(--dsw-alias-brand-text, var(--dsw-alias-brand-primary)); text-decoration: none; }
-.ce-link:hover { text-decoration: underline; }
-.ce-link:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; border-radius: 2px; }
 .ce-card-req { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
 .ce-status { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 .ce-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-label-quaternary, #8a8a8a); }
@@ -240,6 +255,23 @@ window.__ModuleLoader__.load({
           h('path', { key: 'd', d: 'M8 13.75v1.5M7.25 14.5h1.5', strokeWidth: 1.2, opacity: 0.85 }),
         ])
       }
+    }
+
+    function createHomepageIcon() {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+        focusable: 'false',
+      }, [
+        h('path', { key: 'arrow', d: 'M9.25 2.75h4v4' }),
+        h('path', { key: 'diagonal', d: 'M13.25 2.75 7.75 8.25' }),
+        h('path', { key: 'box', d: 'M11.75 9.5v2.25a1.25 1.25 0 0 1-1.25 1.25H4a1.25 1.25 0 0 1-1.25-1.25V5.25A1.25 1.25 0 0 1 4 4h2.25' }),
+      ])
     }
 
     function routeBase() {
@@ -433,22 +465,28 @@ window.__ModuleLoader__.load({
           const locked = busyId !== null
           const canRetry = provider.phase === 'failed' || provider.phase === 'error'
           const meta = []
-          if (provider.homepage) {
-            meta.push(h('a', {
-              key: 'link',
-              className: 'ce-link',
+          if (provider.upstreamVersion) {
+            meta.push(h('span', { key: 'version' }, t('meta.tested') + ' v' + provider.upstreamVersion))
+          }
+          const homepageLabel = t('link.homepage', { name })
+          const homepage = provider.homepage
+            ? h('a', {
+              key: 'homepage',
+              className: 'ce-homepage-link',
               href: provider.homepage,
               target: '_blank',
               rel: 'noopener noreferrer',
-            }, t('meta.source')))
-          }
-          if (provider.upstreamVersion) {
-            meta.push(h('span', { key: 'version' }, (meta.length > 0 ? ' · ' : '') + t('meta.tested') + ' v' + provider.upstreamVersion))
-          }
+              'aria-label': homepageLabel,
+              title: homepageLabel,
+            }, createHomepageIcon())
+            : null
 
           const body = [
             h('div', { key: 'head', className: 'ce-card-head' }, [
-              h('h3', { key: 'title', id: 'ce-title-' + provider.id, className: 'ce-card-title' }, name),
+              h('div', { key: 'titleGroup', className: 'ce-card-title-group' }, [
+                h('h3', { key: 'title', id: 'ce-title-' + provider.id, className: 'ce-card-title' }, name),
+                homepage,
+              ]),
               h('span', {
                 key: 'scope',
                 className: 'ce-badge ce-badge-scope',
