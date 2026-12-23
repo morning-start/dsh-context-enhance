@@ -18,15 +18,16 @@ window.__ModuleLoader__.load({
     const EN = {
       'nav.title': 'Context enhance',
       'page.title': 'Context enhance',
-      'page.intro': 'Enable the context projects you want. Each switch loads that project\'s MCP tools and skills together; switching it off unregisters them.',
-      'page.note': 'Switches take effect for new model turns. An MCP server can take a moment to connect. Providers with a repository directory are bound to that directory and serve one repository per registration.',
+      'page.intro': 'Enable the context projects you want. Global providers start with their switch; project-level providers start per session workspace and share one MCP server per project. Each switch manages that project\'s MCP tools and skills together.',
+      'page.note': 'Switches take effect for new model turns. A project-level MCP server starts when a session works in its project root and is reused by every session in that project; it is reclaimed a few minutes after the last session closes.',
       'page.loading': 'Reading providers…',
       'badge.skills': '{count} skills',
+      'badge.scope.global': 'Global',
+      'badge.scope.project': 'Project-level',
       'meta.source': 'Source',
       'meta.tested': 'tested with',
       'action.enable': 'Enable {name}',
       'action.disable': 'Disable {name}',
-      'action.save': 'Save directory',
       'action.retry': 'Retry connection',
       'action.saving': 'Saving…',
       'status.off': 'Off',
@@ -37,15 +38,11 @@ window.__ModuleLoader__.load({
       'status.reconnecting': 'MCP reconnecting…',
       'status.failed': 'MCP connection failed: {message}',
       'status.error': 'Could not enable: {message}',
+      'status.waiting': 'Enabled · waiting for a session workspace',
+      'status.readyProjects': 'MCP connected · {projects} project(s) · {count} tools',
+      'status.projectDetail': 'One MCP process per project root; sessions in the same project share it.',
       'source.external': 'Reusing an MCP server already configured in this profile',
       'skills.loaded': '{count} skills registered',
-      'root.label': 'Repository directory',
-      'root.hint': 'Absolute path. Leave empty to use the host launch directory ({cwd}). {name} serves one repository per registration.',
-      'root.save': 'Save directory',
-      'root.saved': 'Directory saved.',
-      'root.invalid': 'Enter an absolute path to an existing directory.',
-      'root.busy': 'Applying the directory…',
-      'root.disabled': 'The directory cannot be changed while the provider is on.',
       'error.load': 'Could not read provider state: {message}',
       'error.save': 'Could not save: {message}',
       'error.unauthorized': 'The session is not authorized. Reopen this page from the app.',
@@ -60,15 +57,16 @@ window.__ModuleLoader__.load({
     const ZH = {
       'nav.title': '上下文增强',
       'page.title': '上下文增强',
-      'page.intro': '按需开启上下文增强项目：勾选后同时载入该项目的 MCP 工具与技能，关闭即卸载。',
-      'page.note': '开关对新发起的模型请求生效。MCP 连接需要一点时间。带仓库目录的 Provider 绑定到你设置的目录，一次注册只服务一个仓库。',
+      'page.intro': '按需开启上下文增强项目。全局 Provider 随开关启动；项目级 Provider 按会话的工作目录启动，同一项目共享一个 MCP 进程。每个开关同时管理该项目的 MCP 工具与技能。',
+      'page.note': '开关对新发起的模型请求生效。项目级 MCP 会在会话使用其项目根目录时启动，同一项目的多个会话共享同一进程；最后一个会话关闭几分钟后自动回收。',
       'page.loading': '正在读取 Provider…',
       'badge.skills': '{count} 个技能',
+      'badge.scope.global': '全局',
+      'badge.scope.project': '项目级',
       'meta.source': '上游仓库',
       'meta.tested': '适配版本',
       'action.enable': '开启 {name}',
       'action.disable': '关闭 {name}',
-      'action.save': '保存目录',
       'action.retry': '重试连接',
       'action.saving': '处理中…',
       'status.off': '未开启',
@@ -79,15 +77,11 @@ window.__ModuleLoader__.load({
       'status.reconnecting': 'MCP 正在重连…',
       'status.failed': 'MCP 连接失败：{message}',
       'status.error': '开启失败：{message}',
+      'status.waiting': '已开启 · 等待会话工作目录',
+      'status.readyProjects': 'MCP 已连接 · {projects} 个项目 · {count} 个工具',
+      'status.projectDetail': '每个项目根目录一个 MCP 进程，同一项目的会话共享它。',
       'source.external': '正在复用此配置中已有的同名 MCP 服务',
       'skills.loaded': '已载入 {count} 个技能',
-      'root.label': '仓库目录',
-      'root.hint': '绝对路径；留空则使用 DSH 启动目录（{cwd}）。{name} 一次只服务这一个仓库。',
-      'root.save': '保存目录',
-      'root.saved': '目录已保存。',
-      'root.invalid': '请填写一个已存在目录的绝对路径。',
-      'root.busy': '正在应用目录…',
-      'root.disabled': 'Provider 开启期间不能修改目录。',
       'error.load': '读取状态失败：{message}',
       'error.save': '保存失败：{message}',
       'error.unauthorized': '会话未授权，请从应用内重新打开此页面。',
@@ -140,6 +134,11 @@ window.__ModuleLoader__.load({
   line-height: 18px;
   white-space: nowrap;
 }
+.ce-badge-scope {
+  border-color: currentColor;
+  color: var(--dsw-alias-brand-text, var(--dsw-alias-brand-primary));
+  font-weight: 500;
+}
 .ce-card-desc { margin: 0; color: var(--dsw-alias-label-primary); }
 .ce-card-meta { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
 .ce-link { color: var(--dsw-alias-brand-text, var(--dsw-alias-brand-primary)); text-decoration: none; }
@@ -173,29 +172,6 @@ window.__ModuleLoader__.load({
 .ce-button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .ce-button:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
 .ce-button:disabled { opacity: .5; cursor: default; }
-.ce-root { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
-.ce-root-label { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; line-height: 18px; }
-.ce-root-row { display: flex; gap: 8px; align-items: center; }
-.ce-input {
-  box-sizing: border-box;
-  flex: 1;
-  min-width: 0;
-  height: 30px;
-  padding: 0 10px;
-  border: .5px solid var(--dsw-alias-input-border, var(--dsw-alias-border-l2, var(--dsw-alias-border)));
-  border-radius: 8px;
-  background: var(--dsw-alias-input-bg, transparent);
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 12px;
-  line-height: 18px;
-}
-.ce-input::placeholder { color: var(--dsw-alias-label-quaternary); }
-.ce-input:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
-.ce-input:disabled { opacity: .6; }
-.ce-hint { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-.ce-saved { margin: 0; color: var(--dsw-alias-state-success-primary, #22946e); font-size: 12px; line-height: 18px; }
-.ce-error-inline { margin: 0; color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); font-size: 12px; line-height: 18px; }
 .ce-switch {
   position: relative;
   flex: none;
@@ -249,7 +225,6 @@ window.__ModuleLoader__.load({
 .ce-footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 @media (max-width: 520px) {
   .ce-card { padding: 14px; gap: 12px; }
-  .ce-root-row { flex-wrap: wrap; }
 }
 `
 
@@ -295,7 +270,6 @@ window.__ModuleLoader__.load({
       function describeError(error) {
         const code = error && error.code
         if (code === 'UNAUTHORIZED') return t('error.unauthorized')
-        if (code === 'ROOT_NOT_FOUND' || code === 'ROOT_NOT_ABSOLUTE') return t('root.invalid')
         return t('error.save', { message: error && error.message ? error.message : String(error) })
       }
 
@@ -311,8 +285,6 @@ window.__ModuleLoader__.load({
         const [loadError, setLoadError] = React.useState(null)
         const [actionError, setActionError] = React.useState(null)
         const [busyId, setBusyId] = React.useState(null)
-        const [drafts, setDrafts] = React.useState({})
-        const [notice, setNotice] = React.useState(null)
         const requestSeq = React.useRef(0)
         const apiBase = React.useRef(routeBase() + '/api/context-enhance')
 
@@ -342,14 +314,6 @@ window.__ModuleLoader__.load({
 
         function accept(next) {
           setState(next)
-          setDrafts(previous => {
-            let changed = false
-            const merged = { ...previous }
-            for (const provider of next.providers) {
-              if (!(provider.id in merged)) { merged[provider.id] = provider.root; changed = true }
-            }
-            return changed ? merged : previous
-          })
         }
 
         function commit(next) {
@@ -369,7 +333,7 @@ window.__ModuleLoader__.load({
 
         React.useEffect(() => { void refresh() }, [])
 
-        const pending = state !== null && state.providers.some(provider => provider.enabled && (provider.phase === 'starting' || provider.phase === 'reconnecting'))
+        const pending = state !== null && state.providers.some(provider => provider.enabled && (provider.phase === 'starting' || provider.phase === 'reconnecting' || provider.phase === 'waiting'))
         React.useEffect(() => {
           if (!pending) return undefined
           const timer = setInterval(() => { void refresh() }, 1500)
@@ -380,7 +344,6 @@ window.__ModuleLoader__.load({
           if (busyId !== null) return
           setBusyId(provider.id)
           setActionError(null)
-          setNotice(null)
           try {
             const next = await request('/toggle', {
               method: 'POST',
@@ -395,34 +358,10 @@ window.__ModuleLoader__.load({
           }
         }
 
-        async function saveRoot(provider) {
-          if (busyId !== null) return
-          const value = drafts[provider.id] ?? provider.root ?? ''
-          setBusyId(provider.id)
-          setActionError(null)
-          setNotice(null)
-          try {
-            const next = await request('/root', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ id: provider.id, root: value }),
-            })
-            commit(next)
-            const updated = next.providers.find(candidate => candidate.id === provider.id)
-            setDrafts(previous => ({ ...previous, [provider.id]: updated ? updated.root : value.trim() }))
-            setNotice({ id: provider.id, text: t('root.saved') })
-          } catch (error) {
-            setActionError(describeError(error))
-          } finally {
-            setBusyId(null)
-          }
-        }
-
         async function retry(provider) {
           if (busyId !== null) return
           setBusyId(provider.id)
           setActionError(null)
-          setNotice(null)
           try {
             const next = await request('/retry', {
               method: 'POST',
@@ -438,69 +377,36 @@ window.__ModuleLoader__.load({
         }
 
         function statusOf(provider) {
+          const projectDetail = provider.scope === 'project' ? t('status.projectDetail') : null
           switch (provider.phase) {
             case 'off':
               return { tone: 'off', text: t('status.off'), detail: t('status.offDetail') }
+            case 'waiting':
+              return { tone: 'busy', text: t('status.waiting'), detail: projectDetail }
             case 'starting':
-              return { tone: 'busy', text: t('status.starting'), detail: null }
+              return { tone: 'busy', text: t('status.starting'), detail: projectDetail }
             case 'ready':
               return {
                 tone: 'ok',
-                text: provider.toolCount === null || provider.toolCount === undefined
-                  ? t('status.readyNoCount')
-                  : t('status.ready', { count: provider.toolCount }),
-                detail: provider.mcpSource === 'external' ? t('source.external') : null,
+                text: provider.scope === 'project'
+                  ? t('status.readyProjects', {
+                    projects: Array.isArray(provider.instances) ? provider.instances.length : 0,
+                    count: provider.toolCount ?? 0,
+                  })
+                  : (provider.toolCount === null || provider.toolCount === undefined
+                    ? t('status.readyNoCount')
+                    : t('status.ready', { count: provider.toolCount })),
+                detail: projectDetail ?? (provider.mcpSource === 'external' ? t('source.external') : null),
               }
             case 'reconnecting':
-              return { tone: 'warn', text: t('status.reconnecting'), detail: provider.message || null }
+              return { tone: 'warn', text: t('status.reconnecting'), detail: provider.message || projectDetail || null }
             case 'failed':
-              return { tone: 'bad', text: t('status.failed', { message: provider.message || 'unknown' }), detail: null }
+              return { tone: 'bad', text: t('status.failed', { message: provider.message || 'unknown' }), detail: projectDetail }
             case 'error':
-              return { tone: 'bad', text: t('status.error', { message: provider.message || 'unknown' }), detail: null }
+              return { tone: 'bad', text: t('status.error', { message: provider.message || 'unknown' }), detail: projectDetail }
             default:
               return { tone: 'off', text: String(provider.phase || ''), detail: null }
           }
-        }
-
-        function renderRoot(provider) {
-          const busy = busyId === provider.id
-          const locked = busyId !== null
-          const draft = drafts[provider.id] ?? ''
-          return h('div', { className: 'ce-root', key: 'root' }, [
-            h('label', { key: 'label', className: 'ce-root-label', htmlFor: 'ce-root-' + provider.id }, t('root.label')),
-            h('div', { key: 'row', className: 'ce-root-row' }, [
-              h('input', {
-                key: 'input',
-                id: 'ce-root-' + provider.id,
-                className: 'ce-input',
-                type: 'text',
-                spellCheck: false,
-                autoComplete: 'off',
-                value: draft,
-                placeholder: provider.effectiveCwd || (state ? state.defaultCwd : ''),
-                disabled: locked || busy,
-                'aria-invalid': provider.rootError ? true : undefined,
-                onChange: event => {
-                  const value = event.target.value
-                  setDrafts(previous => ({ ...previous, [provider.id]: value }))
-                  setNotice(null)
-                },
-                onKeyDown: event => {
-                  if (event.key === 'Enter') { event.preventDefault(); void saveRoot(provider) }
-                },
-              }),
-              h('button', {
-                key: 'save',
-                type: 'button',
-                className: 'ce-button',
-                disabled: locked || busy || draft.trim() === (provider.root || ''),
-                onClick: () => { void saveRoot(provider) },
-              }, busy ? t('action.saving') : t('root.save')),
-            ]),
-            provider.rootError ? h('p', { key: 'err', className: 'ce-error-inline' }, t('root.invalid')) : null,
-            h('p', { key: 'hint', className: 'ce-hint' }, t('root.hint', { cwd: state ? state.defaultCwd : '', name: pick(provider.name, lang) })),
-            notice && notice.id === provider.id ? h('p', { key: 'saved', className: 'ce-saved', role: 'status' }, notice.text) : null,
-          ])
         }
 
         function renderProvider(provider) {
@@ -528,6 +434,11 @@ window.__ModuleLoader__.load({
           const body = [
             h('div', { key: 'head', className: 'ce-card-head' }, [
               h('h3', { key: 'title', id: 'ce-title-' + provider.id, className: 'ce-card-title' }, name),
+              h('span', {
+                key: 'scope',
+                className: 'ce-badge ce-badge-scope',
+                'data-scope': provider.scope,
+              }, t(provider.scope === 'project' ? 'badge.scope.project' : 'badge.scope.global')),
               h('span', { key: 'mcp', className: 'ce-badge' }, 'MCP'),
               h('span', { key: 'skills', className: 'ce-badge' }, t('badge.skills', { count: provider.skills.length })),
             ]),
@@ -542,7 +453,7 @@ window.__ModuleLoader__.load({
           if (info.detail !== null && info.detail !== undefined) {
             body.push(h('p', { key: 'detail', className: 'ce-card-detail' }, info.detail))
           }
-          if (provider.enabled) {
+          if (provider.enabled && provider.scope !== 'project') {
             body.push(h('p', { key: 'skillsState', className: 'ce-card-detail' }, t('skills.loaded', { count: provider.skills.length })))
           }
           if (provider.warnings && provider.warnings.length > 0) {
@@ -559,8 +470,6 @@ window.__ModuleLoader__.load({
               }, busy ? t('action.saving') : t('action.retry')),
             ]))
           }
-          if (provider.needsRoot) body.push(renderRoot(provider))
-
           return h('section', {
             key: provider.id,
             className: 'ce-card',

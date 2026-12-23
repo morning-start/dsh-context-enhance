@@ -111,7 +111,17 @@ function loadProvider(providerDir, id) {
   if (mcp.transport !== 'stdio' && mcp.transport !== 'streamable-http') {
     throw new Error(`provider "${id}" mcp.transport must be "stdio" or "streamable-http"`)
   }
-  const needsRoot = manifest.needsRoot === true && mcp.transport === 'stdio'
+  if (manifest.scope !== undefined && manifest.scope !== 'global' && manifest.scope !== 'project') {
+    throw new Error(`provider "${id}" scope must be "global" or "project"`)
+  }
+  const scope = manifest.scope === 'project' ? 'project' : 'global'
+  if (scope === 'project' && mcp.transport !== 'stdio') {
+    throw new Error(`provider "${id}" uses project scope, which requires the stdio transport`)
+  }
+  const projectRoot = scope === 'project' ? textOr(manifest.projectRoot, 'cwd') : undefined
+  if (projectRoot !== undefined && !['cwd', 'git', 'serena'].includes(projectRoot)) {
+    throw new Error(`provider "${id}" projectRoot must be "cwd", "git" or "serena"`)
+  }
 
   const skills = loadSkills(providerDir, id, manifest)
 
@@ -124,7 +134,8 @@ function loadProvider(providerDir, id) {
     upstreamVersion: typeof manifest.upstreamVersion === 'string' ? manifest.upstreamVersion : undefined,
     requirements: manifest.requirements === undefined ? undefined : localized(manifest.requirements, 'requirements', id),
     serverName,
-    needsRoot,
+    scope,
+    projectRoot,
     mcp,
     skillNote: typeof manifest.skillNote === 'string'
       ? manifest.skillNote

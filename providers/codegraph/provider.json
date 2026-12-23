@@ -15,11 +15,15 @@
   "mcp": {
     "transport": "stdio",
     "command": "codegraph",
-    "args": ["serve", "--mcp"],
+    "args": [
+      "serve",
+      "--mcp"
+    ],
     "toolLoading": "eager"
   },
   "skills": {
     "dir": "skills",
     "namePrefix": "codegraph-"
-  }
+  },
+  "scope": "global"
 }

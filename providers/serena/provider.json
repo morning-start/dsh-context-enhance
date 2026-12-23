@@ -8,10 +8,9 @@
   "homepage": "https://github.com/oraios/serena",
   "upstreamVersion": "2.1.0",
   "serverName": "serena",
-  "needsRoot": true,
   "requirements": {
-    "en": "Requires uv/uvx. The pinned serena-agent==2.1.0 package and Python 3.13 may be downloaded on first use; some languages need their own runtime or language server. Set the repository directory below; one hub registration serves one repository in Serena's single-project ide context.",
-    "zh": "需要 uv/uvx；首次启动会拉取固定版本 serena-agent==2.1.0 与 Python 3.13，部分语言还需要对应的运行时或语言服务器。请在下方填写仓库目录；Serena 使用 ide 单项目上下文，一次注册只服务一个仓库。"
+    "en": "Requires uv/uvx. The pinned serena-agent==2.1.0 package and Python 3.13 may be downloaded on first use; some languages need their own runtime or language server. Starts automatically for a session's project root: one instance per project, shared by sessions in the same project.",
+    "zh": "需要 uv/uvx；首次启动会拉取固定版本 serena-agent==2.1.0 与 Python 3.13，部分语言还需要对应的运行时或语言服务器。会在会话使用其项目根目录时自动启动：每个项目一个实例，同项目的会话共享。"
   },
   "mcp": {
     "transport": "stdio",
@@ -37,5 +36,7 @@
   },
   "skills": {
     "dir": "skills"
-  }
+  },
+  "scope": "project",
+  "projectRoot": "serena"
 }

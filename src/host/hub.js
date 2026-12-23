@@ -1,24 +1,32 @@
 /**
  * Runtime of the Context Enhance hub.
  *
- * One provider toggles one MCP registration and one group of skills together.
- * Toggles live in the plugin's volatile Config (`enabled`, `roots`), so the
- * Host plugin is never remounted when the user flips a switch. Every change
- * reconciles desired state against live registrations:
+ * A provider is either:
+ *  - GLOBAL  (scope: "global"): one MCP server + its skills, registered when the
+ *    provider is switched on. CodeGraph works this way: its tools accept a
+ *    projectPath, so one process serves every repository.
+ *  - PROJECT (scope: "project"): one MCP server per canonical project root.
+ *    Nothing starts from the settings page; an instance is created when a live
+ *    agent (session) works in a project root, and every session in that root
+ *    shares it. The session's own agent scope gets the provider's skills and
+ *    tool visibility: tools of other projects' instances are denied for it.
  *
- *   - MCP server: `ctx.mcpManager.register(name, entry)` returns the disposer.
- *   - skills:     `ctx.skills.register(definition)` returns the disposer.
- *
- * An externally configured MCP server with the wanted name is reused instead
- * of registering a duplicate (for example a CodeGraph row installed by
- * `codegraph install`); disabling the provider then only removes what the hub
- * itself added (its skills).
+ * Global and project instances are pooled separately. The MCP server itself is
+ * always registered through `ctx.mcpManager.register()` (host-wide), so for
+ * project scope the per-agent part is done with `agent.ctx.tools.restrict()`
+ * and agent-scoped skill registrations. An idle project instance is kept for
+ * IDLE_TTL_MS after its last session goes away, then unmounted.
  */
-import { statSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { buildSkillRegistration } from './skills.js'
 
 export const ROW_ID = 'dsh-context-enhance'
+
+/** How long a project instance stays warm after its last session is gone. */
+const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
+const MAX_INSTANCE_NAME = 32
 
 export class HubError extends Error {
   constructor(code, message, status = 400) {
@@ -43,10 +51,9 @@ function isDirectory(path) {
 }
 
 function fallbackServerName(preferred, taken) {
-  const MAX = 32
   for (let i = 1; i < 1000; i++) {
     const suffix = i === 1 ? '-enhance' : `-enhance${i}`
-    const room = Math.max(1, MAX - suffix.length)
+    const room = Math.max(1, MAX_INSTANCE_NAME - suffix.length)
     const candidate = `${preferred.slice(0, room)}${suffix}`
     if (!taken.has(candidate)) return candidate
   }
@@ -77,17 +84,71 @@ function summarizeStatus(status) {
   }
 }
 
+/** Canonical absolute path; tolerant of a directory that vanished. */
+function canonicalDir(path) {
+  const absolute = resolve(path)
+  try { return realpathSync.native(absolute) } catch { return absolute }
+}
+
+/** Walk up from `start` until a directory containing any marker exists. */
+function findMarkerDir(start, markers) {
+  let current = start
+  for (;;) {
+    for (const marker of markers) {
+      if (existsSync(join(current, marker))) return current
+    }
+    const parent = dirname(current)
+    if (parent === current) return undefined
+    current = parent
+  }
+}
+
+function resolveProjectRoot(provider, cwd) {
+  const base = canonicalDir(cwd)
+  if (provider.projectRoot === 'serena') {
+    const found = findMarkerDir(base, [join('.serena', 'project.yml'), '.git'])
+    if (found !== undefined) return canonicalDir(found)
+  } else if (provider.projectRoot === 'git') {
+    const found = findMarkerDir(base, ['.git'])
+    if (found !== undefined) return canonicalDir(found)
+  }
+  return base
+}
+
+function poolKey(root) {
+  return process.platform === 'win32' ? root.toLowerCase() : root
+}
+
+/** A unique, stable MCP serverName for one provider + project root. */
+function projectServerName(provider, key) {
+  const digest = createHash('sha256').update(`${provider.id}\0${key}`).digest('hex').slice(0, 12)
+  const suffix = `-${digest}`
+  const room = Math.max(1, MAX_INSTANCE_NAME - suffix.length)
+  const prefix = provider.serverName.slice(0, room).replace(/[-_]+$/, '') || 'mcp'
+  return `${prefix}${suffix}`
+}
+
 /**
  * @param {object} options
  * @param {object} options.ctx Host plugin context (skills + mcpManager injected).
- * @param {object} options.config Validated Config (volatile fields).
+ * @param {object} options.config Validated Config (volatile `enabled`).
  * @param {Array<object>} options.providers Catalog providers.
  * @param {Array<object>} [options.problems] Catalog entries that failed to load.
  * @param {string} [options.version] Hub package version.
+ * @param {number} [options.idleTtlMs] Override idle reclamation time (tests).
+ * @param {(ctx: object, key: object) => { ctx: object, dispose: () => Promise<void> | void }} options.createScope
+ *   DSH's scoped-context minter (`createScope` from @deepseek-ai/dsh-scope).
  */
-export function createHub({ ctx, config, providers, problems = [], version = '0.0.0' }) {
-  /** @type {Map<string, object>} provider id -> live registration record. */
-  const registrations = new Map()
+export function createHub({
+  ctx, config, providers, problems = [], version = '0.0.0', idleTtlMs = DEFAULT_IDLE_TTL_MS, createScope,
+}) {
+  /** Global providers: provider id -> registration record. */
+  const globalRegistrations = new Map()
+  /** Project providers: provider id -> Map(pool key -> instance). */
+  const instances = new Map()
+  /** Live agents and what each of them is bound to. */
+  const agents = new Map()
+
   let closed = false
   let chain = Promise.resolve()
 
@@ -99,13 +160,11 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
   }
 
   const enabledOf = id => readRef(config.enabled)?.[id] === true
-  const rootOf = id => String(readRef(config.roots)?.[id] ?? '').trim()
+  const providerOf = id => providers.find(provider => provider.id === id)
+  const globalProviders = () => providers.filter(provider => provider.scope === 'global')
+  const projectProviders = () => providers.filter(provider => provider.scope === 'project')
 
-  function providerOf(id) {
-    return providers.find(provider => provider.id === id)
-  }
-
-  /** Names of the tools currently visible from the global tool registry. */
+  /** Names of the tools currently visible from the global (unscoped) tool registry. */
   function toolNames() {
     try {
       const tools = ctx.get('tools')
@@ -120,6 +179,26 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
     const prefix = `mcp__${serverName}__`
     return names.some(name => name.startsWith(prefix))
   }
+
+  /** Build the MCP registration entry from the manifest, never mutating it. */
+  function buildEntry(provider, cwd) {
+    const mcp = provider.mcp
+    const entry = {}
+    for (const key of [
+      'transport', 'command', 'args', 'env', 'cwd', 'url', 'headers',
+      'toolCallTimeoutMs', 'startupTimeoutMs', 'closeTimeoutMs', 'toolLoading',
+      'catalogDescriptionMaxLength', 'reconnect',
+    ]) {
+      if (mcp[key] !== undefined) entry[key] = structuredClone(mcp[key])
+    }
+    if (provider.scope === 'project') {
+      if (cwd) entry.cwd = cwd
+      else delete entry.cwd
+    }
+    return entry
+  }
+
+  // ------------------------------------------------------------------ global
 
   /**
    * Is another MCP server already serving this name?
@@ -143,29 +222,9 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
     return hasServerTools(toolNames(), serverName)
   }
 
-  /** Build the MCP registration entry from the manifest, never mutating it. */
-  function buildEntry(provider, cwd) {
-    const mcp = provider.mcp
-    const entry = {}
-    for (const key of [
-      'transport', 'command', 'args', 'env', 'cwd', 'url', 'headers',
-      'toolCallTimeoutMs', 'startupTimeoutMs', 'closeTimeoutMs', 'toolLoading',
-      'catalogDescriptionMaxLength', 'reconnect',
-    ]) {
-      if (mcp[key] !== undefined) entry[key] = structuredClone(mcp[key])
-    }
-    if (provider.needsRoot) {
-      if (cwd) entry.cwd = cwd
-      else delete entry.cwd
-    }
-    return entry
-  }
-
-  async function startProvider(provider) {
-    const cwd = provider.needsRoot ? (rootOf(provider.id) || process.cwd()) : null
+  async function startGlobalProvider(provider) {
     const rec = {
       id: provider.id,
-      cwd,
       serverName: provider.serverName,
       source: 'hub',
       mcpDisposer: undefined,
@@ -173,15 +232,7 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
       error: null,
       warnings: [],
     }
-    registrations.set(provider.id, rec)
-
-    if (provider.needsRoot) {
-      const configured = rootOf(provider.id)
-      if (configured !== '' && !isDirectory(configured)) {
-        rec.error = `工作目录不存在：${configured}`
-        return rec
-      }
-    }
+    globalRegistrations.set(provider.id, rec)
 
     try {
       if (isReusableExternal(provider.serverName)) {
@@ -201,7 +252,7 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
           name = fallbackServerName(provider.serverName, taken)
         }
         rec.serverName = name
-        rec.mcpDisposer = ctx.mcpManager.register(name, buildEntry(provider, cwd))
+        rec.mcpDisposer = ctx.mcpManager.register(name, buildEntry(provider, undefined))
       }
     } catch (error) {
       rec.error = `MCP 注册失败：${messageOf(error)}`
@@ -218,10 +269,10 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
     return rec
   }
 
-  async function stopProvider(id) {
-    const rec = registrations.get(id)
+  async function stopGlobalProvider(id) {
+    const rec = globalRegistrations.get(id)
     if (rec === undefined) return
-    registrations.delete(id)
+    globalRegistrations.delete(id)
     if (rec.mcpDisposer !== undefined) {
       try { await rec.mcpDisposer() } catch (error) { warn(`[context-enhance] MCP unmount failed for ${id}: ${messageOf(error)}`) }
     }
@@ -230,41 +281,336 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
     }
   }
 
-  async function stopAll() {
-    for (const id of [...registrations.keys()]) await stopProvider(id)
+  async function reconcileGlobalOnce() {
+    for (const provider of globalProviders()) {
+      if (closed) return
+      const want = enabledOf(provider.id)
+      const rec = globalRegistrations.get(provider.id)
+      if (!want) {
+        if (rec !== undefined) await stopGlobalProvider(provider.id)
+        continue
+      }
+      if (rec === undefined) {
+        await startGlobalProvider(provider)
+        continue
+      }
+      if (rec.source === 'external' && !isReusableExternal(rec.serverName)) {
+        await stopGlobalProvider(provider.id)
+        await startGlobalProvider(provider)
+      }
+    }
   }
+
+  // ---------------------------------------------------------------- project
+
+  function agentStateOf(agent) {
+    let state = agents.get(agent)
+    if (state === undefined) {
+      // A registration scope keyed by the agent object: registrations made
+      // through this context land in that agent's layer, while this hub keeps
+      // ownership of their lifetime. `agent.ctx` itself does not expose every
+      // service to third-party plugins, so the hub's injected API is used.
+      const scope = typeof createScope === 'function' ? createScope(ctx, agent) : undefined
+      state = {
+        agent,
+        scope,
+        assignments: new Map(),
+        restrictDispose: undefined,
+        denyKey: '',
+      }
+      agents.set(agent, state)
+    }
+    return state
+  }
+
+  function readCwd(agent) {
+    try {
+      const service = ctx.get('workingDirectory')
+      if (service && typeof service.get === 'function') {
+        const cwd = service.get(agent.session)
+        if (typeof cwd === 'string' && cwd !== '') return cwd
+      }
+    } catch { /* fall through to the session header */ }
+    try {
+      const cwd = agent?.session?.header?.cwd
+      if (typeof cwd === 'string' && cwd !== '') return cwd
+    } catch { /* ignore */ }
+    return undefined
+  }
+
+  function disposeSkillDisposers(assignment) {
+    for (const dispose of assignment.skillDisposers.reverse()) {
+      try { dispose() } catch (error) { warn(`[context-enhance] skill unmount failed: ${messageOf(error)}`) }
+    }
+    assignment.skillDisposers = []
+  }
+
+  function scheduleIdle(inst) {
+    if (inst.users.size > 0 || (inst.idleTimer !== null && inst.idleTimer !== undefined)) return
+    inst.idleTimer = setTimeout(() => {
+      inst.idleTimer = null
+      if (inst.users.size === 0 && !closed) void disposeInstance(inst)
+    }, idleTtlMs)
+    if (typeof inst.idleTimer.unref === 'function') inst.idleTimer.unref()
+  }
+
+  function ensureInstanceFor(provider, root) {
+    let map = instances.get(provider.id)
+    if (map === undefined) { map = new Map(); instances.set(provider.id, map) }
+    const key = poolKey(root)
+    let inst = map.get(key)
+    if (inst !== undefined) {
+      if (inst.idleTimer !== null && inst.idleTimer !== undefined) {
+        clearTimeout(inst.idleTimer)
+        inst.idleTimer = null
+      }
+      return inst
+    }
+    inst = {
+      providerId: provider.id,
+      key,
+      root,
+      serverName: projectServerName(provider, key),
+      mcpDisposer: undefined,
+      error: null,
+      warnings: [],
+      users: new Set(),
+      idleTimer: null,
+    }
+    map.set(key, inst)
+    try {
+      inst.mcpDisposer = ctx.mcpManager.register(inst.serverName, buildEntry(provider, root))
+    } catch (error) {
+      inst.error = `MCP 注册失败：${messageOf(error)}`
+    }
+    return inst
+  }
+
+  function unbindAssignment(state, providerId) {
+    const assignment = state.assignments.get(providerId)
+    if (assignment === undefined) return undefined
+    state.assignments.delete(providerId)
+    assignment.instance.users.delete(state.agent)
+    disposeSkillDisposers(assignment)
+    if (assignment.instance.users.size === 0) scheduleIdle(assignment.instance)
+    return assignment
+  }
+
+  function assignAgentProvider(state, provider) {
+    const cwd = readCwd(state.agent)
+    if (cwd === undefined) return
+    let root
+    try { root = resolveProjectRoot(provider, cwd) } catch (error) { warn(`[context-enhance] could not resolve project root for ${provider.id}: ${messageOf(error)}`); return }
+    const inst = ensureInstanceFor(provider, root)
+    const existing = state.assignments.get(provider.id)
+    if (existing !== undefined && existing.instance === inst) {
+      inst.users.add(state.agent)
+      return
+    }
+    if (existing !== undefined) unbindAssignment(state, provider.id)
+
+    const assignment = { providerId: provider.id, instance: inst, skillDisposers: [], warnings: [] }
+    try {
+      const skillApi = state.scope?.ctx?.skills
+      if (skillApi === undefined || typeof skillApi.register !== 'function') {
+        throw new Error('skills service is unavailable in the agent scope')
+      }
+      for (const skill of provider.skills) {
+        try {
+          const dispose = skillApi.register(buildSkillRegistration(provider, skill, inst.serverName))
+          assignment.skillDisposers.push(dispose)
+        } catch (error) {
+          assignment.warnings.push(`技能 ${skill.name} 注册失败：${messageOf(error)}`)
+        }
+      }
+    } catch (error) {
+      assignment.warnings.push(`技能注册失败：${messageOf(error)}`)
+    }
+    inst.users.add(state.agent)
+    state.assignments.set(provider.id, assignment)
+  }
+
+  async function disposeInstance(inst) {
+    // Only remove the exact live instance; a replacement under the same key must stay.
+    const map = instances.get(inst.providerId)
+    if (map !== undefined && map.get(inst.key) === inst) map.delete(inst.key)
+    if (map !== undefined && map.size === 0) instances.delete(inst.providerId)
+    if (inst.idleTimer !== null && inst.idleTimer !== undefined) {
+      clearTimeout(inst.idleTimer)
+      inst.idleTimer = null
+    }
+    // A forced stop may race a still-assigned agent; unbind defensively.
+    for (const state of [...agents.values()]) {
+      const assignment = state.assignments.get(inst.providerId)
+      if (assignment !== undefined && assignment.instance === inst) {
+        state.assignments.delete(inst.providerId)
+        disposeSkillDisposers(assignment)
+      }
+    }
+    inst.users.clear()
+    if (inst.mcpDisposer !== undefined) {
+      try { await inst.mcpDisposer() } catch (error) { warn(`[context-enhance] project MCP unmount failed for ${inst.serverName}: ${messageOf(error)}`) }
+      inst.mcpDisposer = undefined
+    }
+    refreshRestrictions()
+  }
+
+  async function stopProjectProvider(providerId) {
+    for (const state of [...agents.values()]) unbindAssignment(state, providerId)
+    const map = instances.get(providerId)
+    if (map !== undefined) {
+      const list = [...map.values()]
+      for (const inst of list) {
+        if (inst.idleTimer !== null && inst.idleTimer !== undefined) {
+          clearTimeout(inst.idleTimer)
+          inst.idleTimer = null
+        }
+        inst.users.clear()
+        if (inst.mcpDisposer !== undefined) {
+          try { await inst.mcpDisposer() } catch (error) { warn(`[context-enhance] project MCP unmount failed for ${inst.serverName}: ${messageOf(error)}`) }
+          inst.mcpDisposer = undefined
+        }
+      }
+      if (instances.get(providerId) === map) instances.delete(providerId)
+    }
+    refreshRestrictions()
+  }
+
+  function instanceSummary(inst, byName, tools) {
+    if (inst.error !== null) return { phase: 'error', message: inst.error, toolCount: null }
+    const entry = byName.get(inst.serverName)
+    if (entry !== undefined) {
+      const summary = summarizeStatus(entry.status)
+      if (summary.phase === 'ready') {
+        const prefix = `mcp__${inst.serverName}__`
+        const count = tools.filter(name => name.startsWith(prefix)).length
+        return { phase: 'ready', toolCount: summary.toolCount ?? count, message: null }
+      }
+      return { phase: summary.phase, message: summary.message ?? null, toolCount: null }
+    }
+    // The manager may not list the entry for a moment, or a standalone-shaped
+    // registration can be visible only through its tools.
+    const prefix = `mcp__${inst.serverName}__`
+    const count = tools.filter(name => name.startsWith(prefix)).length
+    if (count > 0) return { phase: 'ready', toolCount: count, message: null }
+    return { phase: 'starting', message: null, toolCount: null }
+  }
+
+  /**
+   * Per-agent visibility: hide every project MCP tool that does not belong to
+   * the agent's own assignments. Tool names are exact, so the deny list is
+   * rebuilt whenever a server connects or assignments change.
+   */
+  function refreshRestrictions() {
+    if (closed) return
+    const tools = toolNames()
+    const allInstances = []
+    for (const provider of projectProviders()) {
+      const map = instances.get(provider.id)
+      if (map !== undefined) allInstances.push(...map.values())
+    }
+    for (const state of [...agents.values()]) {
+      if (!agents.has(state.agent)) continue
+      const own = new Set()
+      for (const assignment of state.assignments.values()) own.add(assignment.instance.serverName)
+      let deny = []
+      for (const inst of allInstances) {
+        if (own.has(inst.serverName)) continue
+        const prefix = `mcp__${inst.serverName}__`
+        deny.push(...tools.filter(name => name.startsWith(prefix)))
+      }
+      deny = [...new Set(deny)].sort()
+      const deniedKey = deny.join('\n')
+      if (deniedKey === state.denyKey) continue
+      if (state.restrictDispose !== undefined) {
+        try { state.restrictDispose() } catch (error) { warn(`[context-enhance] could not lift a tool restriction: ${messageOf(error)}`) }
+        state.restrictDispose = undefined
+      }
+      state.denyKey = ''
+      if (deny.length === 0) continue
+      try {
+        const toolsApi = state.scope?.ctx?.tools
+        if (toolsApi === undefined || typeof toolsApi.restrict !== 'function') {
+          throw new Error('tools service is unavailable in the agent scope')
+        }
+        state.restrictDispose = toolsApi.restrict({ deny })
+        state.denyKey = deniedKey
+      } catch (error) {
+        warn(`[context-enhance] could not restrict project tools: ${messageOf(error)}`)
+      }
+    }
+  }
+
+  function handleAgentCreated(agent) {
+    if (closed || agent === undefined || agent === null) return
+    const state = agentStateOf(agent)
+    for (const provider of projectProviders()) {
+      if (enabledOf(provider.id)) assignAgentProvider(state, provider)
+    }
+    refreshRestrictions()
+  }
+
+  function handleAgentDisposed(agent) {
+    const state = agents.get(agent)
+    if (state === undefined) return
+    agents.delete(agent)
+    if (state.restrictDispose !== undefined) {
+      try { state.restrictDispose() } catch (error) { warn(`[context-enhance] could not lift a tool restriction: ${messageOf(error)}`) }
+      state.restrictDispose = undefined
+    }
+    state.denyKey = ''
+    const involved = []
+    for (const providerId of [...state.assignments.keys()]) {
+      const assignment = unbindAssignment(state, providerId)
+      if (assignment !== undefined) involved.push(assignment.instance)
+    }
+    for (const inst of involved) {
+      if (inst.users.size === 0) scheduleIdle(inst)
+    }
+    if (state.scope !== undefined) {
+      void Promise.resolve(state.scope.dispose()).catch(error => { warn(`[context-enhance] agent scope disposal failed: ${messageOf(error)}`) })
+    }
+    refreshRestrictions()
+  }
+
+  function syncAgentsFromService() {
+    let service
+    try { service = ctx.get('agents') } catch { service = undefined }
+    if (service === undefined || service === null || typeof service.list !== 'function') return
+    let live = []
+    try { live = service.list() } catch { live = [] }
+    for (const agent of live) {
+      if (agent !== undefined && agent !== null) agentStateOf(agent)
+    }
+  }
+
+  async function reconcileProjectOnce() {
+    // Bind any live agents we did not hear about through events.
+    syncAgentsFromService()
+    for (const provider of projectProviders()) {
+      if (closed) return
+      if (!enabledOf(provider.id)) {
+        const hasInstances = instances.has(provider.id)
+        let hasAssignment = false
+        for (const state of agents.values()) if (state.assignments.has(provider.id)) { hasAssignment = true; break }
+        if (hasInstances || hasAssignment) await stopProjectProvider(provider.id)
+        continue
+      }
+      for (const state of [...agents.values()]) {
+        if (closed) return
+        assignAgentProvider(state, provider)
+      }
+    }
+    refreshRestrictions()
+  }
+
+  // ------------------------------------------------------------- reconcile
 
   async function reconcileOnce() {
     if (closed) return
-    const known = new Set(providers.map(provider => provider.id))
-    for (const id of [...registrations.keys()]) {
-      if (!known.has(id)) await stopProvider(id)
-    }
-    for (const provider of providers) {
-      if (closed) return
-      const want = enabledOf(provider.id)
-      const rec = registrations.get(provider.id)
-      if (!want) {
-        if (rec !== undefined) await stopProvider(provider.id)
-        continue
-      }
-      const desiredCwd = provider.needsRoot ? (rootOf(provider.id) || process.cwd()) : null
-      if (rec === undefined) {
-        await startProvider(provider)
-        continue
-      }
-      if ((rec.cwd ?? null) !== desiredCwd) {
-        await stopProvider(provider.id)
-        await startProvider(provider)
-        continue
-      }
-      if (rec.source === 'external') {
-        if (!isReusableExternal(rec.serverName)) {
-          await stopProvider(provider.id)
-          await startProvider(provider)
-        }
-      }
-    }
+    await reconcileGlobalOnce()
+    if (closed) return
+    await reconcileProjectOnce()
   }
 
   /** Serialize every reconciliation; return a promise for this turn's pass. */
@@ -275,36 +621,33 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
     return run
   }
 
-  function providerView(provider, byName, defaultCwd, tools) {
-    const enabled = enabledOf(provider.id)
-    const root = rootOf(provider.id)
-    const rec = registrations.get(provider.id)
-    const view = {
+  // ---------------------------------------------------------------- views
+
+  function providerBase(provider) {
+    return {
       id: provider.id,
+      scope: provider.scope,
       name: provider.name,
       description: provider.description,
       homepage: provider.homepage ?? null,
       upstreamVersion: provider.upstreamVersion ?? null,
       requirements: provider.requirements ?? null,
-      needsRoot: provider.needsRoot,
       skills: provider.skills.map(skill => ({ name: skill.name, description: skill.description })),
-      enabled,
-      root,
-      effectiveCwd: provider.needsRoot ? (root || defaultCwd) : null,
-      rootError: provider.needsRoot && root !== '' && !isDirectory(root) ? `目录不存在：${root}` : null,
-      serverName: rec?.serverName ?? provider.serverName,
-      mcpSource: rec?.source ?? null,
+      enabled: enabledOf(provider.id),
       phase: 'off',
       toolCount: null,
       message: null,
       warnings: [],
     }
-    if (!enabled) return view
+  }
 
-    if (rec === undefined) {
-      view.phase = 'starting'
-      return view
-    }
+  function providerViewGlobal(provider, byName, tools) {
+    const view = providerBase(provider)
+    const rec = globalRegistrations.get(provider.id)
+    view.serverName = rec?.serverName ?? provider.serverName
+    view.mcpSource = rec?.source ?? null
+    if (!view.enabled) return view
+    if (rec === undefined) { view.phase = 'starting'; return view }
     view.warnings = [...rec.warnings]
     if (rec.error !== null) {
       view.phase = 'error'
@@ -317,18 +660,55 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
       // the only status source we have for it.
       const prefix = `mcp__${rec.serverName}__`
       const count = tools.filter(name => name.startsWith(prefix)).length
-      if (count > 0) {
-        view.phase = 'ready'
-        view.toolCount = count
-      } else {
-        view.phase = 'starting'
-      }
+      if (count > 0) { view.phase = 'ready'; view.toolCount = count } else view.phase = 'starting'
       return view
     }
     const summary = summarizeStatus(entry?.status)
     view.phase = summary.phase
     if (summary.toolCount !== undefined) view.toolCount = summary.toolCount
     if (summary.message !== undefined) view.message = summary.message
+    return view
+  }
+
+  function providerViewProject(provider, byName, tools) {
+    const view = providerBase(provider)
+    view.serverName = provider.serverName
+    view.mcpSource = null
+    view.instances = []
+    if (!view.enabled) return view
+    const map = instances.get(provider.id)
+    const list = map === undefined ? [] : [...map.values()].sort((a, b) => a.root.localeCompare(b.root))
+    if (list.length === 0) {
+      view.phase = 'waiting'
+      return view
+    }
+    const entries = list.map(inst => {
+      const summary = instanceSummary(inst, byName, tools)
+      return {
+        root: inst.root,
+        serverName: inst.serverName,
+        phase: summary.phase,
+        toolCount: summary.toolCount ?? null,
+        message: summary.message ?? null,
+        agents: inst.users.size,
+      }
+    })
+    view.instances = entries
+    view.toolCount = entries.reduce((sum, entry) => sum + (entry.toolCount ?? 0), 0)
+    const failed = entries.find(entry => entry.phase === 'failed' || entry.phase === 'error')
+    const reconnecting = entries.find(entry => entry.phase === 'reconnecting')
+    if (failed !== undefined) {
+      view.phase = 'failed'
+      view.message = failed.message
+    } else if (reconnecting !== undefined) {
+      view.phase = 'reconnecting'
+      view.message = reconnecting.message
+    } else if (entries.some(entry => entry.phase === 'starting')) {
+      view.phase = 'starting'
+    } else {
+      view.phase = 'ready'
+    }
+    view.warnings = [...new Set(entries.map(entry => entry.message).filter(message => typeof message === 'string' && message !== ''))]
     return view
   }
 
@@ -348,10 +728,16 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
       version,
       defaultCwd,
       settingsWritable,
-      providers: providers.map(provider => providerView(provider, byName, defaultCwd, tools)),
+      providers: providers.map(provider => (
+        provider.scope === 'project'
+          ? providerViewProject(provider, byName, tools)
+          : providerViewGlobal(provider, byName, tools)
+      )),
       problems: problems.map(problem => ({ id: problem.id, message: problem.message })),
     }
   }
+
+  // ------------------------------------------------------------- commands
 
   function requireSettings() {
     let settings
@@ -382,46 +768,68 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
     return state()
   }
 
-  async function setRoot(id, root) {
-    const provider = requireProvider(id)
-    if (!provider.needsRoot) throw new HubError('ROOT_NOT_SUPPORTED', '该 provider 不需要工作目录', 400)
-    if (typeof root !== 'string') throw new HubError('INVALID_ROOT', 'root 必须是字符串', 400)
-    const trimmed = root.trim()
-    if (trimmed !== '') {
-      if (!isAbsolute(trimmed)) throw new HubError('ROOT_NOT_ABSOLUTE', '请填写绝对路径', 400)
-      if (!isDirectory(trimmed)) throw new HubError('ROOT_NOT_FOUND', `目录不存在：${trimmed}`, 400)
-    }
-    const settings = requireSettings()
-    try {
-      await settings.update(ROW_ID, { roots: { [id]: trimmed } })
-    } catch (error) {
-      throw new HubError('WRITE_FAILED', `保存失败：${messageOf(error)}`, 500)
-    }
-    await reconcile()
-    return state()
-  }
-
   async function retry(id) {
     const provider = requireProvider(id)
     if (!enabledOf(id)) throw new HubError('NOT_ENABLED', '该 provider 尚未开启', 400)
-    const rec = registrations.get(id)
+    if (provider.scope === 'project') {
+      await stopProjectProvider(id)
+      await reconcile()
+      return state()
+    }
+    const rec = globalRegistrations.get(id)
     if (rec?.source === 'external') {
       try { await ctx.mcpManager.restart(rec.serverName) } catch (error) {
         throw new HubError('RETRY_FAILED', `重试失败：${messageOf(error)}`, 500)
       }
       return state()
     }
-    await stopProvider(id)
+    await stopGlobalProvider(id)
     await reconcile()
     return state()
   }
 
+  async function shutdown() {
+    for (const id of [...globalRegistrations.keys()]) await stopGlobalProvider(id)
+    for (const provider of projectProviders()) await stopProjectProvider(provider.id)
+    for (const state of [...agents.values()]) {
+      if (state.restrictDispose !== undefined) {
+        try { state.restrictDispose() } catch { /* ignore */ }
+        state.restrictDispose = undefined
+      }
+      if (state.scope !== undefined) {
+        try { await state.scope.dispose() } catch { /* ignore */ }
+      }
+    }
+    agents.clear()
+  }
+
   function start() {
     ctx.on('loader/volatile-update', () => { void reconcile() })
+    ctx.on('agent/created', ({ agent }) => {
+      try { handleAgentCreated(agent) } catch (error) { warn(`[context-enhance] agent/created handler failed: ${messageOf(error)}`) }
+    })
+    ctx.on('agent/disposed', ({ agent }) => {
+      try { handleAgentDisposed(agent) } catch (error) { warn(`[context-enhance] agent/disposed handler failed: ${messageOf(error)}`) }
+    })
+    ctx.on('agent/pre-step', async (payload, next) => {
+      try {
+        if (!closed && payload && payload.agent) {
+          const state = agentStateOf(payload.agent)
+          for (const provider of projectProviders()) {
+            if (enabledOf(provider.id)) assignAgentProvider(state, provider)
+            else unbindAssignment(state, provider.id)
+          }
+          refreshRestrictions()
+        }
+      } catch (error) {
+        warn(`[context-enhance] pre-step binding failed: ${messageOf(error)}`)
+      }
+      return next()
+    })
     ctx.effect(() => async () => {
       closed = true
       try { await chain } catch { /* already logged */ }
-      await stopAll()
+      await shutdown()
     }, 'context-enhance: providers')
     if (typeof ctx.mcpManager.watch === 'function') {
       ctx.effect(() => {
@@ -444,5 +852,5 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
     void reconcile()
   }
 
-  return { start, reconcile, state, setEnabled, setRoot, retry }
+  return { start, reconcile, state, setEnabled, retry }
 }

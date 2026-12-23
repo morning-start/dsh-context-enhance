@@ -88,7 +88,7 @@ export async function handleApiRequest(req, res, hub) {
     return
   }
 
-  const actions = new Set(['/toggle', '/root', '/retry'])
+  const actions = new Set(['/toggle', '/retry'])
   if (!actions.has(sub)) {
     fail(res, 404, 'NOT_FOUND', '未知的接口')
     return
@@ -110,7 +110,6 @@ export async function handleApiRequest(req, res, hub) {
     const body = await readJsonBody(req)
     let value
     if (sub === '/toggle') value = await hub.setEnabled(body.id, body.enabled)
-    else if (sub === '/root') value = await hub.setRoot(body.id, body.root)
     else value = await hub.retry(body.id)
     sendJson(res, 200, { ok: true, value })
   } catch (error) {

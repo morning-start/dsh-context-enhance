@@ -5,29 +5,26 @@
  *
  * Shipped providers live in ./providers; adding another one needs no change to
  * this file (see docs/PROVIDERS.md). The selected providers are kept in the
- * plugin's volatile Config so flipping a switch updates the live registration
- * without remounting the plugin.
+ * plugin's volatile Config so flipping a switch updates live registrations
+ * without remounting the plugin. Global providers start with their switch;
+ * project-scoped providers start per session workspace root instead.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import Schema from '@deepseek-ai/schemastery'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import { loadCatalog } from './src/host/catalog.js'
 import { createHub, ROW_ID } from './src/host/hub.js'
 import { registerHttpApi } from './src/host/http.js'
 
 export const name = 'dsh-context-enhance'
 
-/** The hub cannot provide either half without these registries. */
-export const inject = ['skills', 'mcpManager']
+/** The hub cannot register either half (or scope them per agent) without these registries. */
+export const inject = ['skills', 'mcpManager', 'tools']
 
-/**
- * `enabled`: provider id -> on/off. `roots`: provider id -> working directory
- * for providers that need a repository root (Sidegraph launches one stdio MCP
- * server anchored to a directory). Both live in the profile's cordis patch.
- */
+/** `enabled`: provider id -> on/off, persisted in the profile's cordis patch. */
 export const Config = Schema.object({
   enabled: Schema.dict(Schema.boolean()).default({}).volatile(),
-  roots: Schema.dict(Schema.string()).default({}).volatile(),
 })
 
 export function apply(ctx, config) {
@@ -40,6 +37,7 @@ export function apply(ctx, config) {
     providers: catalog.providers,
     problems: catalog.problems,
     version: pkg.version,
+    createScope,
   })
   hub.start()
   registerHttpApi(ctx, hub)

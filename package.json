@@ -56,7 +56,8 @@
     "check": "node scripts/check.mjs"
   },
   "peerDependencies": {
-    "@deepseek-ai/schemastery": "^3.20.1"
+    "@deepseek-ai/schemastery": "^3.20.1",
+    "@deepseek-ai/dsh-scope": "^0.3.0-rc.3"
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": "^3.20.1",

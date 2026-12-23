@@ -1,7 +1,7 @@
 # 添加一个 Provider
 
-Provider 是 `providers/` 下的一个目录；插件启动时读取它，并把它的 MCP 服务与技能注册到
-DSH。**新增 Provider 不需要修改 Host / Client 代码**，也不需要执行 Provider 自带的代码。
+Provider 是 `providers/` 下的一个目录；插件启动时读取它，并把它的 MCP 服务与技能注册到 DSH。
+**新增 Provider 不需要修改 Host / Client 代码**，也不需要执行 Provider 自带的代码。
 
 ```
 providers/
@@ -21,14 +21,26 @@ providers/
 | `id` | 是 | 必须与文件夹名一致；小写字母、数字、`-`。也是配置 `enabled` 的键 |
 | `name` | 是 | 显示名。字符串，或 `{ "en": "...", "zh": "..." }` |
 | `description` | 是 | 一句话说明「是什么 + 带来什么」。字符串或 `{ en, zh }` |
+| `scope` | 否 | `"global"`（默认）或 `"project"`；决定进程何时启动、工具/技能对哪些会话可见。设置页卡片会显示「全局」/「项目级」徽标 |
+| `projectRoot` | 否 | 仅 `scope: "project"`：从会话工作目录向上解析项目根的方式——`"cwd"`（默认，直接使用 cwd）、`"git"`（最近的 `.git`）、`"serena"`（最近的 `.serena/project.yml` 或 `.git`）；找不到标记时回退到 cwd |
 | `homepage` | 否 | 上游仓库地址，卡片上的外链 |
 | `upstreamVersion` | 否 | 适配/测试过的上游版本，卡片展示为 `适配版本 v…` |
 | `requirements` | 否 | 前置条件说明（字符串或 `{ en, zh }`），显示在卡片上 |
-| `serverName` | 否 | MCP 服务名（默认 = `id`）；`[A-Za-z0-9_-]{1,32}`，决定工具前缀 `mcp__<serverName>__` |
-| `needsRoot` | 否 | `true` 表示该 Provider 的 MCP 进程需要一个仓库工作目录（仅 stdio）。设置页会显示目录输入框，Host 注册时把它作为 `cwd` |
+| `serverName` | 否 | MCP 服务的基础名（默认 = `id`）；`[A-Za-z0-9_-]{1,32}`。全局 Provider 直接使用它（必要时 `-enhance` 备用名）；项目级实例为 `<serverName>-<12 位哈希>` |
 | `mcp` | 是 | 传给 `ctx.mcpManager.register()` 的条目，见下 |
 | `skills` | 否 | `{ "dir": "skills", "namePrefix": "sidegraph-" }`；扫描 `dir` 下每个含 `SKILL.md` 的子目录 |
-| `skillNote` | 否 | 注册每个技能时前置到正文的说明；支持 `{{server}}` 占位符（替换为本次实际 MCP 服务名） |
+| `skillNote` | 否 | 注册每个技能时前置到正文的说明；支持 `{{server}}` 占位符（替换为本次实际 serverName 中的值） |
+
+### `scope` 的两种模式
+
+- **`global`**：打开开关就启动一个 MCP 实例，技能注册到全局层（所有会话可见）。适合单进程即可
+  服务任意仓库的工具（如 CodeGraph 按 `projectPath` 查询）。同名且已启用的外部 MCP 会被复用。
+- **`project`**：打开开关不启动进程。当一个 live 会话（Agent）的工作目录解析出的项目根需要它
+  时启动一个实例；同一项目根的所有会话共享**同一个** MCP 进程与连接（引用计数），最后一个
+  会话释放后保持 5 分钟热态再回收。实例的 serverName 带项目根哈希；技能注册到该会话的 Agent
+  作用域，其它项目实例的工具通过 `tools.restrict({ deny })` 对它隐藏。会话中途切换 cwd 时，
+  下一次 `agent/pre-step` 会重新绑定。要求 `mcp.transport === "stdio"`，`cwd` 由插件设为
+  解析后的项目根。
 
 ### `mcp` 字段
 
@@ -36,16 +48,15 @@ providers/
 
 | 字段 | 说明 |
 |---|---|
-| `transport` | `"stdio"` 或 `"streamable-http"`（必填） |
-| `command` / `args` / `env` / `cwd` | stdio：命令、参数、附加环境变量、工作目录（`needsRoot` 时 `cwd` 由插件覆盖为仓库目录） |
+| `transport` | `"stdio"` 或 `"streamable-http"`（必填；`project` 只支持 stdio） |
+| `command` / `args` / `env` / `cwd` | stdio：命令、参数、附加环境变量、工作目录（`project` 时 `cwd` 由插件覆盖为项目根） |
 | `url` / `headers` | streamable-http：端点与请求头 |
 | `startupTimeoutMs` | 启动 + 首次工具同步的预算；慢启动的运行时（如 `uvx` 首次下载）要调大 |
 | `toolCallTimeoutMs` / `closeTimeoutMs` | 单次工具调用 / 关闭预算（毫秒） |
 | `toolLoading` | `"eager"`（默认，所有工具都进上下文）或 `"on-demand"`（先 `mcp__<server>__load_tools` 加载） |
 | `reconnect` | MCP 客户端重连策略对象，透传 |
 
-`cwd` 里不要写机器相关的绝对路径；需要工作目录的项目用 `needsRoot: true`，由设置页的
-`roots.<id>` 提供，留空则用宿主进程启动目录。
+`cwd` 里不要写机器相关的绝对路径。项目级的 `cwd` 由会话工作目录解析，不要在清单里写死。
 
 ### `skills`
 
@@ -54,14 +65,15 @@ providers/
 - 最终技能名 = `namePrefix + front matter 的 name`，必须是 kebab-case
   （`[a-z0-9]+(-[a-z0-9]+)*`）。建议统一加前缀，避免和用户已有技能冲突。
 - 技能正文里的 `{{tool:<MCP 原始工具名>}}` 在注册时替换成
-  `mcp__<实际 serverName>__<原始工具名>`。例如：
+  `mcp__<实际 serverName>__<原始工具名>`；`{{server}}` 替换为实际 serverName（适合写
+  `mcp__{{server}}__<tool>` 这类通用前缀说明）。例如：
   `Call \`{{tool:codegraph_explore}}\`` → `Call \`mcp__codegraph__codegraph_explore\``。
-- 技能正文里的 `{{server}}` 也会替换为本次实际使用的 serverName；适合写
-  `mcp__{{server}}__<tool>` 这类通用前缀说明。
 - 每个技能注册为 `source: "bundled"`、`provider: "context-enhance"`、模型与用户都可调用，
   `resourceBase` 指向其技能目录（模型会被告知相对路径以该目录为基准解析）。
+- 全局 Provider 的技能注册在全局层；项目级技能的注册上下文是以该 Agent 为 scope key 的
+  `createScope(ctx, agent).ctx`，所以只对该会话可见。
 
-## 最小示例
+## 最小示例：全局 Provider
 
 `providers/my-graph/provider.json`：
 
@@ -76,10 +88,7 @@ providers/
   "homepage": "https://github.com/example/my-graph",
   "upstreamVersion": "1.2.3",
   "serverName": "mygraph",
-  "requirements": {
-    "en": "Requires the mygraph CLI on PATH.",
-    "zh": "需要 PATH 中有 mygraph 命令。"
-  },
+  "scope": "global",
   "mcp": {
     "transport": "stdio",
     "command": "mygraph",
@@ -93,7 +102,30 @@ providers/
 }
 ```
 
-`providers/my-graph/skills/explore/SKILL.md`：
+## 最小示例：项目级 Provider
+
+```json
+{
+  "id": "my-index",
+  "name": "My index",
+  "description": "Symbol index for the current project.",
+  "serverName": "myindex",
+  "scope": "project",
+  "projectRoot": "git",
+  "mcp": {
+    "transport": "stdio",
+    "command": "uvx",
+    "args": ["--from", "my-index==1.0.0", "myindex-mcp"],
+    "startupTimeoutMs": 300000
+  },
+  "skills": {
+    "dir": "skills",
+    "namePrefix": "myindex-"
+  }
+}
+```
+
+对应的 `providers/my-index/skills/explore/SKILL.md`：
 
 ```markdown
 ---
@@ -104,7 +136,9 @@ description: Use when you need to understand indexed code in this repository.
 Call `{{tool:search}}` before grep or read. ...
 ```
 
-最终会多出技能 `mygraph-explore`，调用工具时名称是 `mcp__mygraph__search`。
+全局 Provider `my-graph` 打开后多出技能 `mygraph-explore`，工具名 `mcp__mygraph__search`；
+项目级 `my-index` 会在每个项目根启动一个 `myindex-<哈希>` 实例，技能里自动引用该实例的
+`mcp__myindex-<哈希>__search`。
 
 ## 适配「MCP + 技能」不同时存在的上游
 
@@ -113,7 +147,7 @@ Call `{{tool:search}}` before grep or read. ...
 - 上游只有 Claude/Codex 插件 hooks：本插件只搬 MCP 与技能文本，不移植 hooks。用 `skillNote`
   明确告知模型：工具名是 `mcp__<server>__<tool>`、没有自动提醒/注入、上游 slash 命令对应本插件
   的 `<prefix><name>` 技能。Sidegraph 的 `skillNote` 就是范例。
-- 上游的 MCP 工具名里带非 `[A-Za-z0-9_]` 字符：先确认 DSH 的 `mcp-client` 规范化后的名字，
+- 上游 MCP 工具名里带非 `[A-Za-z0-9_]` 字符：先确认 DSH 的 `mcp-client` 规范化后的名字，
   再把技能里的 `{{tool:…}}` 写对；`mcp__` 前缀只保证 serverName 部分正确。
 
 ## 校验与重载
@@ -128,8 +162,11 @@ Call `{{tool:search}}` before grep or read. ...
 ## 设计约束（不是限制）
 
 - 同一份 catalog 里 `serverName` 不能重复；`id` 不能重复。
-- Provider 必须自带技能目录里至少一个 SKILL.md 才能声明 `skills`；不写 `skills` 就是纯 MCP。
-- `needsRoot` 只对 `stdio` 生效。
-- MCP 条目优先选「已被同名外部服务占用且启用」的复用路径；如果首选名被一个**禁用**的配置行占用，
-  插件会以 `<serverName>-enhance`（必要时 `-enhance2`…）注册自己的服务，并把实际名字替换进技能
-  的工具占位符。因此技能永远不要写死 `mcp__xxx__`，应使用 `{{tool:xxx}}`。
+- 声明 `skills` 时必须至少有含 `SKILL.md` 的技能目录；不写 `skills` 就是纯 MCP。
+- `scope: "project"` 只支持 `stdio`；`projectRoot` 只能是 `cwd` / `git` / `serena`。
+- 项目级实例名由 `<serverName>-<哈希>` 生成（13 位哈希后缀），因此 `serverName` 基础名不要太长。
+- 全局 Provider 的能力：同名且启用的外部 MCP 会被复用；如果首选名被一个**禁用**的配置行占用，
+  会以 `<serverName>-enhance`（必要时 `-enhance2`…）注册，并把实际名字替换进技能的工具占位符。
+  因此技能永远不要写死 `mcp__xxx__`，应使用 `{{tool:xxx}}` 或 `{{server}}`。
+- 项目级的隔离覆盖工具与技能；mcp-client 上报的服务器 `instructions` 是全局 prompt section
+  （目前 Serena 仅一行连接提示，Sidegraph 在非 Grok 宿主不下发）。

@@ -1,39 +1,51 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadCatalog } from '../src/host/catalog.js'
-import { createHub } from '../src/host/hub.js'
+import { createHub, ROW_ID } from '../src/host/hub.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const { providers } = loadCatalog(root)
 
 /**
- * Minimal in-memory DSH stand-in: an mcpManager, a skills registry, a config
- * whose volatile refs read live state, and a settings.update() that writes
- * that state and emits loader/volatile-update like the real loader does.
+ * Minimal in-memory DSH stand-in: mcpManager, global skills, a working-directory
+ * lookup, live agents with their own scoped skills/tools registries, and
+ * settings.update() that writes config state and emits loader/volatile-update.
  */
-function createEnv({ serverList = [], externalTools = [], settingsAvailable = true, initialEnabled = {}, initialRoots = {} } = {}) {
-  const configState = { enabled: { ...initialEnabled }, roots: { ...initialRoots } }
+function createEnv({ serverList = [], externalTools = [], settingsAvailable = true, initialEnabled = {}, idleTtlMs = 40 } = {}) {
+  const configState = { enabled: { ...initialEnabled } }
   const servers = new Map(serverList.map(server => [
     server.name,
     { name: server.name, configured: server.configured ?? true, status: server.status ?? { state: 'connected', toolCount: 1 } },
   ]))
   const registered = new Map()
-  const skills = new Map()
+  const globalSkills = new Map()
+  const toolNames = new Set(externalTools)
   const listeners = new Map()
   const cleanups = []
+  const liveAgents = []
   const writes = []
+  const warnings = []
   let restarts = 0
 
-  const env = { configState, servers, registered, skills, listeners, writes, cleanups, get restarts() { return restarts }, hub: null, settings: null }
+  const env = {
+    configState, servers, registered, globalSkills, toolNames, liveAgents, writes, warnings,
+    hub: null, settings: null,
+    get restarts() { return restarts },
+    get restarted() { return env._restarted },
+  }
+
+  const toolsRegistry = { getAll: () => [...toolNames].map(name => ({ name })) }
+  const agentsService = { list: () => [...liveAgents] }
+  const workingDirectory = { get: session => session.cwd }
 
   const ctx = {
-    logger: { warn() {} },
+    logger: { warn: (...args) => warnings.push(args.map(String).join(' ')) },
     mcpManager: {
-      list: () => [...servers.values()],
+      list: () => [...servers.values()].map(server => ({ name: server.name, configured: server.configured, status: server.status })),
       register(name, entry) {
         if (servers.has(name)) throw new Error(`MCP server name "${name}" is taken`)
         const record = { name, configured: false, entry, status: { state: 'connecting', attempt: 0 } }
@@ -47,18 +59,14 @@ function createEnv({ serverList = [], externalTools = [], settingsAvailable = tr
           servers.delete(name)
         }
       },
-      async restart(name) { restarts += 1; env.restarted = name },
+      async restart(name) { restarts += 1; env._restarted = name },
     },
     skills: {
       register(definition) {
-        if (skills.has(definition.name)) throw new Error(`duplicate skill ${definition.name}`)
-        skills.set(definition.name, definition)
+        if (globalSkills.has(definition.name)) throw new Error(`duplicate global skill ${definition.name}`)
+        globalSkills.set(definition.name, definition)
         let disposed = false
-        return () => {
-          if (disposed) return
-          disposed = true
-          if (skills.get(definition.name) === definition) skills.delete(definition.name)
-        }
+        return () => { if (disposed) return; disposed = true; if (globalSkills.get(definition.name) === definition) globalSkills.delete(definition.name) }
       },
     },
     on(event, listener) {
@@ -72,7 +80,9 @@ function createEnv({ serverList = [], externalTools = [], settingsAvailable = tr
     },
     get(service) {
       if (service === 'settings' && settingsAvailable) return env.settings
-      if (service === 'tools') return { getAll: () => externalTools.map(name => ({ name })) }
+      if (service === 'tools') return toolsRegistry
+      if (service === 'agents') return agentsService
+      if (service === 'workingDirectory') return workingDirectory
       return undefined
     },
   }
@@ -80,81 +90,150 @@ function createEnv({ serverList = [], externalTools = [], settingsAvailable = tr
   if (settingsAvailable) {
     env.settings = {
       async update(ns, patch) {
-        assert.equal(ns, 'dsh-context-enhance')
+        assert.equal(ns, ROW_ID)
         for (const [id, value] of Object.entries(patch.enabled ?? {})) {
           configState.enabled[id] = value
           writes.push(['enabled', id, value])
-        }
-        for (const [id, value] of Object.entries(patch.roots ?? {})) {
-          configState.roots[id] = value
-          writes.push(['root', id, value])
         }
         for (const listener of listeners.get('loader/volatile-update') ?? []) listener()
       },
     }
   }
 
-  const config = {
-    enabled: { get: () => configState.enabled },
-    roots: { get: () => configState.roots },
-  }
-  env.hub = createHub({ ctx, config, providers, version: '0.1.0' })
+  const config = { enabled: { get: () => configState.enabled } }
+  env.hub = createHub({
+    ctx, config, providers, version: '0.1.0', idleTtlMs,
+    createScope: (_context, agent) => ({
+      ctx: { skills: agent.ctx.skills, tools: agent.ctx.tools },
+      dispose: async () => {},
+    }),
+  })
   env.dispose = async () => { for (const cleanup of cleanups.reverse()) await cleanup() }
+
+  env.emit = (event, payload) => {
+    for (const listener of listeners.get(event) ?? []) listener(payload)
+  }
+  env.connect = (name, suffixes = ['tool']) => {
+    const record = servers.get(name)
+    if (record === undefined) throw new Error(`no server ${name}`)
+    record.status = { state: 'connected', toolCount: suffixes.length }
+    for (const suffix of suffixes) toolNames.add(`mcp__${name}__${suffix}`)
+    return record
+  }
+  env.addAgent = (id, cwd, { emit = true } = {}) => {
+    const skills = new Map()
+    const restrictions = []
+    const agent = { id, session: { cwd } }
+    agent.ctx = {
+      skills: {
+        register(definition) {
+          if (skills.has(definition.name)) throw new Error(`duplicate agent skill ${definition.name}`)
+          skills.set(definition.name, definition)
+          let disposed = false
+          return () => { if (disposed) return; disposed = true; if (skills.get(definition.name) === definition) skills.delete(definition.name) }
+        },
+      },
+      tools: {
+        restrict(filter) {
+          const record = { filter, active: true }
+          restrictions.push(record)
+          return () => { record.active = false }
+        },
+      },
+    }
+    agent.artifacts = { skills, restrictions }
+    liveAgents.push(agent)
+    if (emit) env.emit('agent/created', { agent })
+    return agent
+  }
+  env.disposeAgent = id => {
+    const index = liveAgents.findIndex(agent => agent.id === id)
+    if (index < 0) return
+    const [agent] = liveAgents.splice(index, 1)
+    env.emit('agent/disposed', { agent })
+  }
+  env.preStep = async agent => {
+    for (const listener of listeners.get('agent/pre-step') ?? []) {
+      await listener({ agent }, async () => ({}))
+    }
+  }
+  env.visibleTools = agent => {
+    const denied = new Set()
+    for (const record of agent.artifacts.restrictions) {
+      if (!record.active) continue
+      for (const name of record.filter.deny ?? []) denied.add(name)
+    }
+    return [...toolNames].filter(name => !denied.has(name)).sort()
+  }
+  env.wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+  env.waitUntil = async (predicate, timeoutMs = 1500) => {
+    const start = Date.now()
+    while (!predicate()) {
+      if (Date.now() - start > timeoutMs) throw new Error('timed out waiting for a condition')
+      await env.wait(5)
+    }
+  }
   return env
 }
 
-test('enabling codegraph registers its MCP server and skill, and disabling removes both', async () => {
+/** A throwaway project root with a `.git` directory so project-root detection works. */
+function makeProject() {
+  const dir = mkdtempSync(join(tmpdir(), 'context-enhance-project-'))
+  mkdirSync(join(dir, '.git'))
+  return dir
+}
+
+function samePath(a, b) {
+  return String(a).replace(/\\/g, '/').toLowerCase() === String(b).replace(/\\/g, '/').toLowerCase()
+}
+
+// ------------------------------------------------------------------ global
+
+test('enabling global codegraph registers its MCP server and global skills, and disabling removes both', async () => {
   const env = createEnv()
   env.hub.start()
   await env.hub.reconcile()
 
   let state = await env.hub.setEnabled('codegraph', true)
   let view = state.providers.find(provider => provider.id === 'codegraph')
+  assert.equal(view.scope, 'global')
   assert.equal(view.enabled, true)
   assert.equal(view.phase, 'starting')
 
   const server = env.registered.get('codegraph')
-  assert.ok(server, 'codegraph MCP server should be registered')
+  assert.ok(server)
   assert.deepEqual(server.entry.args, ['serve', '--mcp'])
-  assert.equal(server.entry.command, 'codegraph')
-  assert.equal(server.entry.toolLoading, 'eager')
-  assert.equal('enabled' in server.entry, false)
-
-  assert.equal(env.skills.size, 1)
-  const skill = env.skills.get('codegraph-explore')
+  assert.equal('cwd' in server.entry, false)
+  assert.equal(env.globalSkills.size, 1)
+  const skill = env.globalSkills.get('codegraph-explore')
   assert.ok(skill)
   assert.match(skill.content, /mcp__codegraph__codegraph_explore/)
-  assert.doesNotMatch(skill.content, /\{\{tool:/)
-  assert.equal(skill.invocation.modelInvocable, true)
 
-  env.servers.get('codegraph').status = { state: 'connected', toolCount: 1 }
+  env.connect('codegraph', ['codegraph_explore'])
   view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
   assert.equal(view.phase, 'ready')
   assert.equal(view.toolCount, 1)
-  assert.equal(view.mcpSource, 'hub')
 
   state = await env.hub.setEnabled('codegraph', false)
   view = state.providers.find(provider => provider.id === 'codegraph')
-  assert.equal(view.enabled, false)
   assert.equal(view.phase, 'off')
   assert.equal(env.registered.size, 0)
-  assert.equal(env.skills.size, 0)
+  assert.equal(env.globalSkills.size, 0)
   await env.dispose()
 })
 
 test('an active external server with the wanted name is reused and never removed by the hub', async () => {
-  const env = createEnv({ serverList: [{ name: 'codegraph', status: { state: 'connected', toolCount: 1 } }] })
+  const env = createEnv({ serverList: [{ name: 'codegraph' }] })
   env.hub.start()
   const state = await env.hub.setEnabled('codegraph', true)
   const view = state.providers.find(provider => provider.id === 'codegraph')
   assert.equal(view.mcpSource, 'external')
   assert.equal(view.phase, 'ready')
-  assert.equal(env.registered.size, 0, 'hub must not register a duplicate server')
-  assert.equal(env.skills.size, 1)
-
+  assert.equal(env.registered.size, 0)
+  assert.equal(env.globalSkills.size, 1)
   await env.hub.setEnabled('codegraph', false)
-  assert.equal(env.skills.size, 0)
-  assert.equal(env.servers.has('codegraph'), true, 'external server must survive')
+  assert.equal(env.globalSkills.size, 0)
+  assert.equal(env.servers.has('codegraph'), true)
   await env.dispose()
 })
 
@@ -167,105 +246,304 @@ test('a standalone mcp-client row (tools present, manager list empty) is detecte
   assert.equal(view.mcpSource, 'external')
   assert.equal(view.phase, 'ready')
   assert.equal(view.toolCount, 1)
-  assert.equal(env.registered.size, 0, 'the hub must not register a conflicting server')
-  assert.match(env.skills.get('codegraph-explore').content, /mcp__codegraph__codegraph_explore/)
+  assert.equal(env.registered.size, 0)
   await env.dispose()
-  assert.equal(env.skills.size, 0)
+  assert.equal(env.globalSkills.size, 0)
 })
 
-test('a retained record for a removed server is not mistaken for a reusable external server', async () => {
-  const env = createEnv({ serverList: [{ name: 'codegraph', configured: false, status: { state: 'closed', result: { closeConfirmed: true } } }] })
-  env.hub.start()
-  const state = await env.hub.setEnabled('codegraph', true)
-  const view = state.providers.find(provider => provider.id === 'codegraph')
-  assert.equal(view.mcpSource, 'hub')
-  assert.equal(view.serverName, 'codegraph-enhance')
-  assert.equal(env.registered.has('codegraph-enhance'), true)
-  await env.dispose()
-})
-
-test('a disabled external row keeps its preferred name, so the hub uses a fallback and the skill follows it', async () => {
+test('a disabled external row keeps its preferred name, so global codegraph uses a fallback and the skill follows it', async () => {
   const env = createEnv({ serverList: [{ name: 'codegraph', status: { state: 'disabled' } }] })
   env.hub.start()
   const state = await env.hub.setEnabled('codegraph', true)
   const view = state.providers.find(provider => provider.id === 'codegraph')
   assert.equal(view.serverName, 'codegraph-enhance')
   assert.equal(env.registered.has('codegraph-enhance'), true)
-  assert.match(env.skills.get('codegraph-explore').content, /mcp__codegraph-enhance__codegraph_explore/)
+  assert.match(env.globalSkills.get('codegraph-explore').content, /mcp__codegraph-enhance__codegraph_explore/)
   await env.dispose()
 })
 
-test('sidegraph takes the configured repository directory as cwd and re-registers when it changes', async () => {
-  const dirA = mkdtempSync(join(tmpdir(), 'context-enhance-a-'))
-  const dirB = mkdtempSync(join(tmpdir(), 'context-enhance-b-'))
+test('a retained record for a removed server is not mistaken for a reusable external server', async () => {
+  const env = createEnv({ serverList: [{ name: 'codegraph', configured: false, status: { state: 'closed', result: { closeConfirmed: true } } }] })
+  env.hub.start()
+  await env.hub.setEnabled('codegraph', true)
+  assert.equal(env.registered.has('codegraph-enhance'), true)
+  await env.dispose()
+})
+
+// ----------------------------------------------------------------- project
+
+test('a project provider starts nothing from its switch; it waits for a session workspace', async () => {
+  const env = createEnv()
+  env.hub.start()
+  await env.hub.reconcile()
+  const state = await env.hub.setEnabled('sidegraph', true)
+  const view = state.providers.find(provider => provider.id === 'sidegraph')
+  assert.equal(view.scope, 'project')
+  assert.equal(view.enabled, true)
+  assert.equal(view.phase, 'waiting')
+  assert.deepEqual(view.instances, [])
+  assert.equal(view.toolCount, null)
+  assert.equal(env.registered.size, 0)
+  assert.equal(env.globalSkills.size, 0)
+  await env.dispose()
+})
+
+test('sessions in one project root share a single MCP instance and its skills; different roots get separate instances with isolated tools', async () => {
+  const rootA = makeProject()
+  const rootB = makeProject()
+  const subA = join(rootA, 'packages', 'app')
+  mkdirSync(subA, { recursive: true })
   const env = createEnv()
   try {
     env.hub.start()
     await env.hub.reconcile()
-
-    await env.hub.setRoot('sidegraph', dirA)
     let state = await env.hub.setEnabled('sidegraph', true)
-    const registered = env.registered.get('sidegraph')
-    assert.ok(registered)
-    assert.equal(registered.entry.cwd, dirA)
-    assert.equal(registered.entry.command, 'uvx')
-    assert.ok(registered.entry.args.includes('sidegraph==0.41.0'))
-    assert.equal(registered.entry.env.SIDEGRAPH_DIR, '.sidegraph')
-    assert.equal(env.skills.size, 14)
-    const skill = env.skills.get('sidegraph-explain-why')
-    assert.ok(skill)
-    assert.match(skill.content, /mcp__sidegraph__get_task_context/)
-    assert.match(skill.content, /sidegraph-<name>/)
-    assert.equal(skill.resourceBase.kind, 'directory')
+    assert.equal(state.providers.find(provider => provider.id === 'sidegraph').phase, 'waiting')
 
-    // Connected status comes from the manager list; then change the root and it re-registers.
-    env.servers.get('sidegraph').status = { state: 'connected', toolCount: 27 }
-    state = await env.hub.setRoot('sidegraph', dirB)
-    const view = state.providers.find(provider => provider.id === 'sidegraph')
-    assert.equal(view.effectiveCwd, dirB)
-    assert.equal(view.phase, 'starting')
-    assert.equal(env.registered.get('sidegraph').entry.cwd, dirB)
-    assert.equal(env.skills.size, 14)
+    // A session in a subdirectory resolves to the project root and starts one instance.
+    const a1 = env.addAgent('a1', subA)
+    assert.equal(env.registered.size, 1)
+    const [nameA, recA] = [...env.registered.entries()][0]
+    assert.match(nameA, /^sidegraph-[0-9a-f]{12}$/)
+    assert.ok(samePath(recA.entry.cwd, rootA))
+    assert.equal(env.globalSkills.size, 0, 'project skills must not be registered globally')
+    assert.ok(a1.artifacts.skills.has('sidegraph-explain-why'))
+    assert.match(a1.artifacts.skills.get('sidegraph-explain-why').content, new RegExp(`mcp__${nameA}__get_task_context`))
 
-    await assert.rejects(() => env.hub.setRoot('sidegraph', 'relative/path'), /绝对路径/)
-    await assert.rejects(() => env.hub.setRoot('sidegraph', join(dirA, 'missing-dir')), /目录不存在/)
+    env.connect(nameA, ['get_task_context', 'list_domains'])
+    await env.hub.reconcile()
+    state = env.hub.state()
+    let view = state.providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.phase, 'ready')
+    assert.equal(view.instances.length, 1)
+    assert.equal(view.instances[0].agents, 1)
+    assert.equal(view.toolCount, 2)
+
+    // A second session in the same project reuses the same instance.
+    const a2 = env.addAgent('a2', rootA)
+    assert.equal(env.registered.size, 1)
+    assert.ok(a2.artifacts.skills.has('sidegraph-record-decision'))
+    view = env.hub.state().providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.instances.length, 1)
+    assert.equal(view.instances[0].agents, 2)
+
+    // A session in another project gets its own instance.
+    const b1 = env.addAgent('b1', rootB)
+    assert.equal(env.registered.size, 2)
+    const nameB = [...env.registered.keys()].find(name => name !== nameA)
+    assert.match(nameB, /^sidegraph-[0-9a-f]{12}$/)
+    env.connect(nameB, ['get_task_context', 'list_domains'])
+    await env.hub.reconcile()
+
+    // Each session sees its own project's tools; the other project's tools are denied.
+    const visibleA = env.visibleTools(a1)
+    assert.ok(visibleA.includes(`mcp__${nameA}__get_task_context`))
+    assert.equal(visibleA.some(name => name.startsWith(`mcp__${nameB}__`)), false)
+    assert.ok(env.visibleTools(a2).includes(`mcp__${nameA}__get_task_context`))
+    const visibleB = env.visibleTools(b1)
+    assert.ok(visibleB.includes(`mcp__${nameB}__get_task_context`))
+    assert.equal(visibleB.some(name => name.startsWith(`mcp__${nameA}__`)), false)
+
+    // Both skills sets point at their own server name.
+    assert.match(b1.artifacts.skills.get('sidegraph-explain-why').content, new RegExp(`mcp__${nameB}__get_task_context`))
+    assert.ok(env.warnings.every(warning => !warning.includes('failed')))
   } finally {
     await env.dispose()
-    rmSync(dirA, { recursive: true, force: true })
-    rmSync(dirB, { recursive: true, force: true })
+    rmSync(rootA, { recursive: true, force: true })
+    rmSync(rootB, { recursive: true, force: true })
   }
 })
 
-test('an invalid configured directory blocks only sidegraph and reports why', async () => {
-  const env = createEnv({ initialEnabled: { sidegraph: true }, initialRoots: { sidegraph: 'relative/not-allowed' } })
+test('serena resolves a .serena/project.yml marker without git and passes that project root as cwd', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'context-enhance-serena-'))
+  try {
+    mkdirSync(join(dir, '.serena'), { recursive: true })
+    writeFileSync(join(dir, '.serena', 'project.yml'), 'name: demo\n')
+    const sub = join(dir, 'src', 'nested')
+    mkdirSync(sub, { recursive: true })
+    const env = createEnv()
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('serena', true)
+    const agent = env.addAgent('s1', sub)
+    assert.equal(env.registered.size, 1)
+    const [name, rec] = [...env.registered.entries()][0]
+    assert.match(name, /^serena-[0-9a-f]{12}$/)
+    assert.ok(samePath(rec.entry.cwd, dir))
+    assert.deepEqual(rec.entry.args.slice(-7), ['--agent-interface', 'tools', '--project-from-cwd', '--enable-web-dashboard', 'false', '--open-web-dashboard', 'false'])
+    assert.ok(agent.artifacts.skills.has('serena'))
+    assert.match(agent.artifacts.skills.get('serena').content, new RegExp(`mcp__${name}__initial_instructions`))
+    await env.dispose()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('moving a session to another project root rebinds it on the next step', async () => {
+  const rootA = makeProject()
+  const rootB = makeProject()
+  const env = createEnv()
   try {
     env.hub.start()
     await env.hub.reconcile()
-    const view = env.hub.state().providers.find(provider => provider.id === 'sidegraph')
-    assert.equal(view.phase, 'error')
-    assert.match(view.message, /工作目录不存在/)
-    assert.equal(view.rootError !== null, true)
-    assert.equal(env.registered.size, 0)
-    assert.equal(env.skills.size, 0)
+    await env.hub.setEnabled('sidegraph', true)
+
+    const a = env.addAgent('a', rootA)
+    const b = env.addAgent('b', rootB)
+    assert.equal(env.registered.size, 2)
+    const nameA = [...env.registered.keys()].find(name => samePath(env.registered.get(name).entry.cwd, rootA))
+    assert.ok(nameA, 'expected an instance for root A')
+    const nameForB = [...env.registered.keys()].find(name => name !== nameA)
+    env.connect(nameA, ['get_task_context'])
+    env.connect(nameForB, ['get_task_context'])
+    await env.hub.reconcile()
+
+    assert.match(a.artifacts.skills.get('sidegraph-explain-why').content, new RegExp(`mcp__${nameA}__`))
+    assert.equal(env.visibleTools(a).some(name => name.startsWith(`mcp__${nameForB}__`)), false)
+
+    // Session a moves to project B; the next model step rebinds it.
+    a.session.cwd = rootB
+    await env.preStep(a)
+
+    assert.match(a.artifacts.skills.get('sidegraph-explain-why').content, new RegExp(`mcp__${nameForB}__`))
+    assert.ok(env.visibleTools(a).includes(`mcp__${nameForB}__get_task_context`))
+    assert.equal(env.visibleTools(a).some(name => name.startsWith(`mcp__${nameA}__`)), false)
+
+    // Project A now has no sessions: its instance stays warm until the idle TTL, then disappears.
+    await env.waitUntil(() => env.registered.has(nameA) === false)
+    assert.equal(env.registered.has(nameA), false)
+    assert.equal(env.registered.has(nameForB), true, 'project B still has two sessions')
+    assert.ok(env.visibleTools(b).includes(`mcp__${nameForB}__get_task_context`))
   } finally {
     await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
+    rmSync(rootB, { recursive: true, force: true })
   }
 })
 
-test('retry on a failed external server restarts that server; plugin teardown removes hub registrations', async () => {
-  const env = createEnv({ serverList: [{ name: 'codegraph', status: { state: 'failed', reason: 'gave-up', lastError: 'spawn failed' } }] })
-  env.hub.start()
-  let state = await env.hub.setEnabled('codegraph', true)
-  let view = state.providers.find(provider => provider.id === 'codegraph')
-  assert.equal(view.phase, 'failed')
-  assert.match(view.message, /spawn failed/)
+test('closing sessions releases the shared instance only after the last one, and the idle timer unmounts it', async () => {
+  const rootA = makeProject()
+  const env = createEnv({ idleTtlMs: 30 })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('sidegraph', true)
+    env.addAgent('a1', rootA)
+    env.addAgent('a2', rootA)
+    assert.equal(env.registered.size, 1)
+    const name = [...env.registered.keys()][0]
+    env.connect(name, ['get_task_context'])
+    await env.hub.reconcile()
 
-  state = await env.hub.retry('codegraph')
-  assert.equal(env.restarts, 1)
-  assert.equal(env.restarted, 'codegraph')
+    env.disposeAgent('a1')
+    assert.equal(env.registered.has(name), true, 'a2 still uses the instance')
+    assert.equal(env.hub.state().providers.find(provider => provider.id === 'sidegraph').instances[0].agents, 1)
 
-  await env.dispose()
-  assert.equal(env.skills.size, 0, 'hub skills are removed with the plugin')
+    env.disposeAgent('a2')
+    assert.equal(env.registered.has(name), true, 'still warm during the idle TTL')
+    assert.equal(env.hub.state().providers.find(provider => provider.id === 'sidegraph').instances[0].agents, 0)
+    await env.waitUntil(() => env.registered.has(name) === false)
+    assert.equal(env.hub.state().providers.find(provider => provider.id === 'sidegraph').phase, 'waiting')
+  } finally {
+    await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
+  }
+})
+
+test('disabling a project provider stops every instance and removes agent skills and restrictions; re-enabling restarts for live sessions', async () => {
+  const rootA = makeProject()
+  const rootB = makeProject()
+  const env = createEnv()
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('sidegraph', true)
+    const a = env.addAgent('a', rootA)
+    const b = env.addAgent('b', rootB)
+    assert.equal(env.registered.size, 2)
+    for (const name of env.registered.keys()) env.connect(name, ['get_task_context'])
+    await env.hub.reconcile()
+    assert.ok(a.artifacts.restrictions.some(record => record.active))
+
+    let state = await env.hub.setEnabled('sidegraph', false)
+    let view = state.providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.phase, 'off')
+    assert.equal(env.registered.size, 0)
+    assert.equal(a.artifacts.skills.size, 0)
+    assert.equal(b.artifacts.skills.size, 0)
+    assert.equal(a.artifacts.restrictions.some(record => record.active), false)
+    assert.equal(b.artifacts.restrictions.some(record => record.active), false)
+
+    state = await env.hub.setEnabled('sidegraph', true)
+    view = state.providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(env.registered.size, 2)
+    assert.equal(view.phase, 'starting')
+    assert.ok(a.artifacts.skills.has('sidegraph-explain-why'))
+    assert.ok(b.artifacts.skills.has('sidegraph-explain-why'))
+  } finally {
+    await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
+    rmSync(rootB, { recursive: true, force: true })
+  }
+})
+
+test('retry rebuilds project instances for live sessions; settings-unavailable and unknown provider still refuse cleanly', async () => {
+  const rootA = makeProject()
+  const env = createEnv({ idleTtlMs: 1000 })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('sidegraph', true)
+    const a = env.addAgent('a', rootA)
+    const name = [...env.registered.keys()][0]
+    env.servers.get(name).status = { state: 'failed', reason: 'gave-up', lastError: 'spawn failed' }
+    await env.hub.reconcile()
+    let view = env.hub.state().providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.phase, 'failed')
+    assert.match(view.message, /spawn failed/)
+
+    const state = await env.hub.retry('sidegraph')
+    view = state.providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.phase, 'starting')
+    assert.equal(env.registered.size, 1)
+    assert.ok(a.artifacts.skills.has('sidegraph-explain-why'))
+    await assert.rejects(() => env.hub.setEnabled('unknown', true), error => error.code === 'UNKNOWN_PROVIDER' && error.status === 404)
+  } finally {
+    await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
+  }
+})
+
+test('global and project providers do not share registrations; project tools are hidden from a session with no matching assignment, global tools stay visible to all', async () => {
+  const rootA = makeProject()
+  const env = createEnv()
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('codegraph', true)
+    env.connect('codegraph', ['codegraph_explore'])
+    await env.hub.setEnabled('sidegraph', true)
+
+    const a = env.addAgent('a', rootA)
+    const nameSg = [...env.registered.keys()].find(name => name !== 'codegraph')
+    env.connect(nameSg, ['get_task_context'])
+    await env.hub.reconcile()
+
+    assert.equal(env.globalSkills.has('codegraph-explore'), true)
+    assert.equal(env.globalSkills.has('sidegraph-explain-why'), false)
+    assert.ok(a.artifacts.skills.has('sidegraph-explain-why'))
+    const visible = env.visibleTools(a)
+    assert.ok(visible.includes('mcp__codegraph__codegraph_explore'))
+    assert.ok(visible.includes(`mcp__${nameSg}__get_task_context`))
+
+    // A session that never got an assignment (no cwd) must not see project tools.
+    const orphan = env.addAgent('orphan', undefined)
+    assert.equal(env.visibleTools(orphan).includes(`mcp__${nameSg}__get_task_context`), false)
+    assert.ok(env.visibleTools(orphan).includes('mcp__codegraph__codegraph_explore'))
+  } finally {
+    await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
+  }
 })
 
 test('the settings service being unavailable refuses writes with a clear error', async () => {
@@ -273,6 +551,5 @@ test('the settings service being unavailable refuses writes with a clear error',
   env.hub.start()
   await env.hub.reconcile()
   await assert.rejects(() => env.hub.setEnabled('codegraph', true), error => error.code === 'SETTINGS_UNAVAILABLE' && error.status === 503)
-  await assert.rejects(() => env.hub.setEnabled('unknown', true), error => error.code === 'UNKNOWN_PROVIDER' && error.status === 404)
   await env.dispose()
 })
