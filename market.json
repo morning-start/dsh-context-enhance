@@ -1,0 +1,6 @@
+{
+  "category": "dev",
+  "description": {
+    "en": "Context Lighten placeholder scaffold: a plugin intended to lighten the context load of DeepSeek Harness sessions."
+  }
+}

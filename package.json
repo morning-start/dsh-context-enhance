@@ -1,0 +1,27 @@
+{
+  "name": "@morning-start/dsh-context-lighten",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Context Lighten placeholder scaffold: a plugin intended to lighten the context load of DeepSeek Harness sessions. Capabilities and entry point are to be defined.",
+  "engines": {
+    "dsh": "^0.3.0-rc.3"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
