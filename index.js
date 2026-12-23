@@ -16,6 +16,7 @@ import { createScope } from '@deepseek-ai/dsh-scope'
 import { loadCatalog } from './src/host/catalog.js'
 import { createHub, ROW_ID } from './src/host/hub.js'
 import { registerHttpApi } from './src/host/http.js'
+import { createBootstrap } from './src/host/bootstrap/index.js'
 
 export const name = 'dsh-context-enhance'
 
@@ -29,6 +30,9 @@ export const inject = ['skills', 'mcpManager', 'tools']
  */
 export const Config = Schema.object({
   enabled: Schema.dict(Schema.boolean()).default({}).volatile(),
+  // Remembered "always let the Agent install" answers, keyed by tool
+  // (graphify, uv, codegraph-cli). Provider-owned steps need no consent.
+  installConsent: Schema.dict(Schema.boolean()).default({}).volatile(),
   readDenyBytes: Schema.number().min(1024).max(1048576).default(16 * 1024).volatile(),
   replaceTriggerBytes: Schema.number().min(256).max(1048576).default(4 * 1024).volatile(),
   idleTtlMinutes: Schema.number().min(1).max(1440).default(5).volatile(),
@@ -38,6 +42,26 @@ export function apply(ctx, config) {
   const rootDir = fileURLToPath(new URL('./', import.meta.url))
   const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
   const catalog = loadCatalog(rootDir)
+  const readRef = value => value !== null && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value
+  const rememberedConsent = new Set()
+  const consentOf = key => rememberedConsent.has(key) || readRef(config.installConsent)?.[key] === true
+  const rememberConsent = async key => {
+    rememberedConsent.add(key)
+    try {
+      const settings = ctx.get('settings')
+      if (settings !== undefined && settings !== null && typeof settings.update === 'function') {
+        await settings.update(ROW_ID, { installConsent: { [key]: true } })
+      }
+    } catch { /* the in-memory consent still holds for this process */ }
+  }
+  const bootstrap = createBootstrap({
+    getUserQuestions: () => {
+      try { return ctx.get('userQuestions') } catch { return undefined }
+    },
+    consentOf,
+    rememberConsent,
+    warn: (...args) => { try { ctx.logger?.warn?.(...args) } catch { /* ignore */ } },
+  })
   const hub = createHub({
     ctx,
     config,
@@ -45,6 +69,7 @@ export function apply(ctx, config) {
     problems: catalog.problems,
     version: pkg.version,
     createScope,
+    bootstrap,
   })
   hub.start()
   registerHttpApi(ctx, hub)

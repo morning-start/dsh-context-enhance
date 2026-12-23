@@ -152,12 +152,38 @@ export function createProjectScope({ host, providers }) {
       idleTimer: null,
     }
     map.set(key, inst)
+    return inst
+  }
+
+  /** Register the project MCP instance; gated providers postpone this until ready. */
+  function startInstance(provider, inst) {
+    if (inst.error !== null || inst.mcpDisposer !== undefined) return
     try {
-      inst.mcpDisposer = ctx.mcpManager.register(inst.serverName, host.buildEntry(provider, { cwd: root }))
+      inst.mcpDisposer = ctx.mcpManager.register(inst.serverName, host.buildEntry(provider, { cwd: inst.root }))
     } catch (error) {
       inst.error = `MCP 注册失败：${messageOf(error)}`
     }
-    return inst
+  }
+
+  /**
+   * Trigger (or reuse) the provider's background initialization for this
+   * project and start the MCP instance when its gate allows it.
+   */
+  function ensureBootstrapFor(provider, inst, agent) {
+    const gate = host.ensureBootstrap === undefined || typeof provider.bootstrap !== 'string'
+      ? undefined
+      : host.ensureBootstrap(provider, inst.root, agent)
+    if (gate !== undefined && gate.gated === true && gate.state !== 'ready') {
+      void gate.settled.then(finalState => {
+        if (finalState !== 'ready') return
+        if (disposed || !enabledOf(provider.id)) return
+        if (instances.get(provider.id)?.get(inst.key) !== inst) return
+        startInstance(provider, inst)
+        refreshRestrictions()
+      })
+      return
+    }
+    startInstance(provider, inst)
   }
 
   function unbindAssignment(binding, providerId) {
@@ -185,6 +211,7 @@ export function createProjectScope({ host, providers }) {
     const existing = binding.assignments.get(provider.id)
     if (existing !== undefined && existing.instance === inst) {
       inst.users.add(binding.agent)
+      ensureBootstrapFor(provider, inst, binding.agent)
       return
     }
     if (existing !== undefined) unbindAssignment(binding, provider.id)
@@ -209,6 +236,7 @@ export function createProjectScope({ host, providers }) {
     inst.users.add(binding.agent)
     binding.assignments.set(provider.id, assignment)
     host.attachCapabilities?.(binding.agent, provider, { serverName: inst.serverName, cwd: root, scope: 'project' })
+    ensureBootstrapFor(provider, inst, binding.agent)
   }
 
   function disposeRestriction(binding) {
@@ -277,6 +305,11 @@ export function createProjectScope({ host, providers }) {
         return { phase: 'ready', toolCount: summary.toolCount ?? count, message: null }
       }
       return { phase: summary.phase, message: summary.message ?? null, toolCount: null }
+    }
+    if (inst.mcpDisposer === undefined) {
+      // Enabled and assigned, but its initialization gate has not let the
+      // instance start yet (the bootstrap card explains the state).
+      return { phase: 'waiting', message: null, toolCount: null }
     }
     // The manager may not list the entry for a moment, or a standalone-shaped
     // registration can be visible only through its tools.
@@ -362,6 +395,7 @@ export function createProjectScope({ host, providers }) {
     for (const provider of providers) {
       if (disposed) return
       if (!enabledOf(provider.id)) {
+        host.cancelBootstrap?.(provider.id)
         const hasInstances = instances.has(provider.id)
         let hasAssignment = false
         for (const binding of bindings.values()) {
@@ -385,6 +419,14 @@ export function createProjectScope({ host, providers }) {
       try { activate(agent, state) } catch (error) { warn(`[context-enhance] retry rebind failed: ${messageOf(error)}`) }
     }
     refreshRestrictions()
+  }
+
+  /** The live session a bootstrap question for this provider may be asked in. */
+  function primaryAgent(provider) {
+    for (const binding of bindings.values()) {
+      if (binding.assignments.has(provider.id)) return binding.agent
+    }
+    return undefined
   }
 
   /** View fields for one provider (the hub adds the catalog/base fields). */
@@ -416,6 +458,7 @@ export function createProjectScope({ host, providers }) {
     result.toolCount = entries.reduce((sum, entry) => sum + (entry.toolCount ?? 0), 0)
     const failed = entries.find(entry => entry.phase === 'failed' || entry.phase === 'error')
     const reconnecting = entries.find(entry => entry.phase === 'reconnecting')
+    const waiting = entries.find(entry => entry.phase === 'waiting')
     if (failed !== undefined) {
       result.phase = 'failed'
       result.message = failed.message
@@ -424,6 +467,9 @@ export function createProjectScope({ host, providers }) {
       result.message = reconnecting.message
     } else if (entries.some(entry => entry.phase === 'starting')) {
       result.phase = 'starting'
+    } else if (waiting !== undefined) {
+      // Every project is still behind its initialization gate.
+      result.phase = 'waiting'
     } else {
       result.phase = 'ready'
     }
@@ -454,5 +500,6 @@ export function createProjectScope({ host, providers }) {
     retry,
     view,
     shutdown,
+    primaryAgent,
   }
 }

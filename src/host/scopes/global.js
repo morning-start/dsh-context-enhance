@@ -10,7 +10,7 @@
  */
 import { buildSkillRegistration } from '../skills.js'
 import { HubError } from '../errors.js'
-import { fallbackServerName, loc, messageOf, summarizeStatus } from './shared.js'
+import { fallbackServerName, loc, messageOf, readSessionCwd, resolveGitRoot, summarizeStatus } from './shared.js'
 
 export const globalScopeId = 'global'
 
@@ -141,6 +141,27 @@ export function createGlobalScope({ host, providers }) {
     }
   }
 
+  /** Register the instance when needed and bind this session's capabilities. */
+  function startInstance(provider, rec, agent) {
+    if (rec.error === null && rec.source !== 'external' && rec.mcpDisposer === undefined) {
+      try {
+        rec.mcpDisposer = ctx.mcpManager.register(rec.serverName, host.buildEntry(provider))
+      } catch (error) {
+        rec.error = `MCP 注册失败：${messageOf(error)}`
+      }
+    }
+    if (agent !== undefined && rec.error === null) {
+      host.attachCapabilities?.(agent, provider, { serverName: rec.serverName, scope: 'global' })
+    }
+  }
+
+  /** The project a session's workspace belongs to (nearest git root, else the cwd). */
+  function bootstrapRootFor(agent) {
+    const cwd = readSessionCwd(ctx, agent)
+    if (cwd === undefined) return undefined
+    try { return resolveGitRoot(cwd) } catch { return undefined }
+  }
+
   /** First use: start the single global instance (or reuse the external one) and count this session. */
   function ensure(provider, agent) {
     let rec = records.get(provider.id)
@@ -156,17 +177,41 @@ export function createGlobalScope({ host, providers }) {
       rec.serverName = provider.serverName
       rec.mcpDisposer = undefined
     }
-    if (rec.error === null && rec.source !== 'external' && rec.mcpDisposer === undefined) {
-      try {
-        rec.mcpDisposer = ctx.mcpManager.register(rec.serverName, host.buildEntry(provider))
-      } catch (error) {
-        rec.error = `MCP 注册失败：${messageOf(error)}`
-      }
+
+    // Gated providers (CodeGraph) must index each project before their MCP
+    // instance is useful: start the bootstrap, and register the instance only
+    // once it reports ready. Refreshes of an already running instance do not
+    // gate anything — the instance keeps running while it re-syncs.
+    const gate = host.ensureBootstrap === undefined || typeof provider.bootstrap !== 'string'
+      ? undefined
+      : (() => {
+        const root = agent === undefined ? undefined : bootstrapRootFor(agent)
+        return root === undefined ? undefined : host.ensureBootstrap(provider, root, agent)
+      })()
+    const waitingForIndex = gate !== undefined
+      && gate.gated === true
+      && gate.state !== 'ready'
+      && rec.source !== 'external'
+      && rec.mcpDisposer === undefined
+    if (waitingForIndex) {
+      void gate.settled.then(finalState => {
+        if (finalState !== 'ready') return
+        if (disposed || records.get(provider.id) !== rec || !enabledOf(provider.id)) return
+        if (!rec.users.has(agent)) return
+        startInstance(provider, rec, agent)
+      })
+      return rec
     }
-    if (agent !== undefined && rec.error === null) {
-      host.attachCapabilities?.(agent, provider, { serverName: rec.serverName, scope: 'global' })
-    }
+    startInstance(provider, rec, agent)
     return rec
+  }
+
+  /** The live session a bootstrap question for this provider may be asked in. */
+  function primaryAgent(provider) {
+    const rec = records.get(provider.id)
+    if (rec === undefined) return undefined
+    for (const agent of rec.users) return agent
+    return undefined
   }
 
   async function stopProvider(id) {
@@ -188,6 +233,7 @@ export function createGlobalScope({ host, providers }) {
       const want = enabledOf(provider.id)
       const rec = records.get(provider.id)
       if (!want) {
+        host.cancelBootstrap?.(provider.id)
         if (rec !== undefined) await stopProvider(provider.id)
         continue
       }
@@ -290,5 +336,6 @@ export function createGlobalScope({ host, providers }) {
     retry,
     view,
     shutdown,
+    primaryAgent,
   }
 }

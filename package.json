@@ -60,7 +60,7 @@
     }
   },
   "scripts": {
-    "test": "node --test test/frontmatter.test.mjs test/catalog.test.mjs test/hub.test.mjs",
+    "test": "node --test test/frontmatter.test.mjs test/catalog.test.mjs test/hub.test.mjs test/bootstrap.test.mjs",
     "check": "node scripts/check.mjs"
   },
   "peerDependencies": {

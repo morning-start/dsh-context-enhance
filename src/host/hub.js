@@ -62,6 +62,8 @@ function readRef(value) {
  *   DSH's scoped-context minter (`createScope` from @deepseek-ai/dsh-scope).
  * @param {Array<{id: string, create: Function}>} [options.scopeDefinitions]
  *   Loading strategies available to this hub. Defaults to the built-ins.
+ * @param {object} [options.bootstrap] Provider auto-init service (src/host/bootstrap).
+ *   When omitted (unit tests, older hosts) providers start exactly as before.
  */
 export function createHub({
   ctx,
@@ -73,6 +75,7 @@ export function createHub({
   createScope,
   scopeDefinitions = defaultScopeDefinitions,
   runHook,
+  bootstrap,
 }) {
   /** Live agents and the scoped context created for them. */
   const agents = new Map()
@@ -408,6 +411,33 @@ export function createHub({
     detachCapabilities,
   }
 
+  // ------------------------------------------------------ provider bootstrap
+
+  const hasBootstrap = bootstrap !== undefined && bootstrap !== null
+
+  /** Trigger (or reuse) the background initialization for one provider + root. */
+  host.ensureBootstrap = hasBootstrap && typeof bootstrap.ensure === 'function'
+    ? (provider, root, agent) => {
+      try { return bootstrap.ensure(provider, root, agent) } catch (error) {
+        warn(`[context-enhance] bootstrap start failed for ${provider.id}: ${messageOf(error)}`)
+        return undefined
+      }
+    }
+    : undefined
+  host.cancelBootstrap = hasBootstrap && typeof bootstrap.cancel === 'function'
+    ? providerId => {
+      try { bootstrap.cancel(providerId) } catch (error) { warn(`[context-enhance] bootstrap cancel failed: ${messageOf(error)}`) }
+    }
+    : undefined
+
+  function bootstrapView(providerId) {
+    if (!hasBootstrap || typeof bootstrap.view !== 'function') return null
+    try { return bootstrap.view(providerId) ?? null } catch (error) {
+      warn(`[context-enhance] bootstrap view failed: ${messageOf(error)}`)
+      return null
+    }
+  }
+
   /** scope id -> strategy instance (see src/host/scopes/index.js for the contract). */
   const strategies = new Map()
   for (const definition of definitions) {
@@ -545,6 +575,7 @@ export function createHub({
       providers: providers.map(provider => ({
         ...providerBase(provider),
         ...strategyFor(provider).view(provider, { byName, tools }),
+        bootstrap: enabledOf(provider.id) ? bootstrapView(provider.id) : null,
       })),
       problems: problems.map(problem => ({ id: problem.id, message: problem.message })),
     }
@@ -584,6 +615,15 @@ export function createHub({
   async function retry(id) {
     const provider = requireProvider(id)
     if (!enabledOf(id)) throw new HubError('NOT_ENABLED', '该 provider 尚未开启', 400)
+    if (hasBootstrap && typeof bootstrap.retryProvider === 'function') {
+      // Restart failed/skipped/manual-install initializations first; the
+      // strategy's retry below re-activates sessions and picks the new gate up.
+      let agent
+      try { agent = strategyFor(provider).primaryAgent?.(provider) } catch { agent = undefined }
+      try { bootstrap.retryProvider(provider.id, agent) } catch (error) {
+        warn(`[context-enhance] bootstrap retry failed for ${provider.id}: ${messageOf(error)}`)
+      }
+    }
     try {
       await strategyFor(provider).retry(provider)
     } catch (error) {
@@ -630,6 +670,9 @@ export function createHub({
     pipelineAttachments.clear()
     internalCallIds.clear()
     agents.clear()
+    if (hasBootstrap && typeof bootstrap.shutdown === 'function') {
+      try { await bootstrap.shutdown() } catch (error) { warn(`[context-enhance] bootstrap shutdown failed: ${messageOf(error)}`) }
+    }
   }
 
   function start() {

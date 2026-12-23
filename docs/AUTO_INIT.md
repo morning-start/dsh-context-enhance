@@ -1,135 +1,201 @@
-# 自动初始化设计（Provider Auto-Init）
+# 自动初始化（Provider Auto-Init）
 
-目标：**用户打开某个 Provider 的开关，就等于同意使用它**。系统在用户第一次真正使用这个 Provider 时，自动完成它需要的初始化、建索引、生成配置和增量刷新，让 Provider 可以直接使用；不再要求用户去终端手动跑 `codegraph init`、`sidegraph-init`、`graphify update` 或 `serena project index`。
+目标：**用户打开某个 Provider 的开关，就等于同意使用它**。会话首次真正使用该 Provider 时，
+Hub 在后台自动完成它的初始化（建索引、生成项目配置、构建图谱、追加 `.gitignore`），并在之后
+按需刷新。用户不需要自己去终端跑 `codegraph init`、`serena project index`、`graphify update`
+或 `sidegraph-init`。
 
-只有两类情况才需要问用户：
+系统级工具（`codegraph` CLI、`uv`、`graphify` 引擎）缺失时是唯一默认需要确认的事：问题里
+给出**确切的安装命令**，由用户选择「让 Agent 安装」还是「我自己安装」（也可以跳过或记住
+「总是让 Agent 自动安装」）。提问通过 DSH 原生 `ctx.userQuestions.ask({ agent, signal,
+questions })` 发起，与 `ask_user_question` 使用同一套界面与回答结构。
 
-1. 动作超出了“使用这个 Provider”的默认范围（例如安装系统级 CLI、修改宿主配置、访问需要额外授权的资源）；
-2. 自动步骤失败，需要用户在“重试 / 跳过 / 查看原因”之间选择。
+## 1. 原则
 
-提问通过 DSH 原生的 `ctx.userQuestions.ask({ agent, signal, questions })` 发起，和模型调用 `ask_user_question` 使用同一套界面与回答结构（选项 label / 自定义文本）；不需要用户回到终端。
+- **开关即授权**：Provider 自身的初始化步骤自动执行，不额外询问。
+- **缺工具先问，并给出命令**：问题包含安装命令、影响说明与四个选项：
+  `让 Agent 安装` / `我自己安装` / `总是让 Agent 自动安装` / `跳过`。
+  - 选「让 Agent 安装」：Agent 执行固定的安装命令（不经 shell 拼接，参数写死），完成后继续。
+  - 选「我自己安装」：不执行任何命令；卡片进入 `needs-install`，显示安装命令与
+    「我已安装，重新检查」按钮；用户安装完点它即重新检测。
+  - 选「总是让 Agent 自动安装」：本次由 Agent 安装，并把同意写入插件配置 `installConsent`
+    （volatile dict，通过 `settings.update` 持久化；写入失败时至少在本进程内记住）。
+  - 选「跳过」：状态 `skipped`，不启动依赖它的 MCP；随时可在卡片上重试。
+  - 自由文本回答不会被执行（只允许固定的安装命令）；按「我自己安装」处理并把文字记入日志。
+  - 没有可用的提问服务 / 没有 live root agent / 提问失败：不阻塞，降级为 `needs-install`
+    并展示安装命令（用户自行安装后点重新检查）。
+- **异步、不阻塞回合**：初始化在后台进行，写入卡片状态；需要索引/图谱的 Provider（CodeGraph、
+  Sidegraph）要等初始化 `ready` 后才注册其 MCP 实例；Serena 的 MCP 立即启动，索引在后台预热。
+- **单飞 + 幂等**：按 `provider + 规范化项目根`（Windows 忽略大小写）去重，同一项目只跑一个
+  任务；并发的会话/激活共用同一个 Promise；`ready` 结果在 `refreshMs`（默认 10 分钟）内复用，
+  超时后在下一次激活时后台刷新。
+- **不写宿主 hooks**：Sidegraph 一律 `--no-hooks --no-settings`（不写 git hooks、不写
+  `.claude/settings.json`、没有交互式提示）；CodeGraph `init -y` 只建 `.codegraph/`；
+  Serena 由上游自己生成 `.serena/`。
+- **失败降级**：失败不终止会话；卡片显示错误、命令、日志（≤2 KB）与重试按钮；失败 / 跳过 /
+  `needs-install` 不会在后续激活时自动重试（避免反复弹问），只在用户点重试时重跑。
+- **取消**：关闭 Provider 时中止该 Provider 运行中的任务（子进程按进程树结束）并清空状态；
+  重新开启后在下次激活时重新开始。会话关闭不取消已启动的任务。
+- **只跑固定命令**：所有命令与参数来自内置定义；输出截断后只保存在内存状态里，不写入仓库。
 
-## 1. 设计原则
+## 2. 各 Provider 的初始化
 
-- **开关即授权**：Provider 自己的初始化步骤（索引、配置文件、`.gitignore` 追加）默认自动执行，不额外询问。
-- **只问真正需要授权的事**：安装系统级工具、需要联网下载运行时、可能修改宿主/系统配置时提问；问题里写清要执行什么、为什么、影响是什么，并提供“总是允许”记忆选项。
-- **异步、不阻塞会话**：初始化在后台进行；当前回合先用已有能力，状态写入 Provider 卡片（如「正在建立索引…」）；完成后 MCP 实例启动，下一次模型步骤 / 下一回合可见工具与技能。
-- **幂等 + 单飞**：按 `provider + project root` 去重，一个项目只跑一个初始化任务；已就绪的项目直接跳过；重复运行安全。
-- **不写宿主 hooks**：所有命令在 DSH Hub 内执行，只操作项目目录与用户自己工具目录；Sidegraph 初始化一律 `--no-hooks`。
-- **失败降级**：初始化失败不终止会话；卡片显示失败原因与「重试」；同时用 userQuestions 问「重试 / 跳过 / 查看详情」。
-- **只运行固定命令**：命令与参数来自 Provider 清单/内置定义，不使用 shell 拼接用户输入；日志截断后放入状态，不记录凭据。
+### CodeGraph（全局策略，索引按项目）
 
-## 2. 各 Provider 的初始化内容
+- 触发：开启后会话首次进入模型回合；根 = 会话 cwd 向上最近的 `.git`，没有则 cwd。
+- 缺少 `codegraph` CLI：提问并展示 `npm install -g @colbymchenry/codegraph@1.6.7`；选 Agent 安装
+  则执行它，并在安装后必要时追加 `npm prefix -g` 所在 bin 目录到本次任务的 PATH；安装后仍找不到
+  命令 → `failed` 并提示重开 DSH。
+- 步骤：`<root>/.codegraph` 不存在 → `codegraph init -y <root>`（非交互，只建索引，不装 hooks）；
+  已存在 → `codegraph sync <root>`（增量刷新）。
+- 就绪：`.codegraph/` 存在；之后才注册全局 MCP（`codegraph serve --mcp`）。
+- 超时：init 5 分钟、sync 3 分钟、安装 10 分钟。
 
-### CodeGraph（全局策略，但索引按项目建立）
+### Serena（项目级，不门控）
 
-- 现状：开启后首个模型回合启动全局 `codegraph serve --mcp`，但目标仓库需手工 `codegraph init`。见 [provider.json](../providers/codegraph/provider.json)。
-- 触发：开启 CodeGraph 后，某个会话首次进入模型回合。项目根取会话 cwd 向上最近的 `.git` 根（没有则 cwd）。
-- 就绪判断：`<root>/.codegraph/` 存在（可再调用 `codegraph status <root>` 验证）。
-- 自动步骤：
-  1. 定位 CLI：优先 PATH 中的 `codegraph`；缺失时使用固定的 `npx --yes @colbymchenry/codegraph@1.6.7`（MCP 入口同样支持该回退，或直接统一为 npx 固定版本）。
-  2. 未初始化：`codegraph init <root>` —— 建立 `.codegraph/` 并做首次索引。
-  3. 已初始化但需要刷新：`codegraph sync <root>`（增量，见下“刷新策略”）。
-- 刷新策略：同一项目首次激活时若上次同步超过阈值（建议 10 分钟）或检测到工作区变化，后台执行一次 `codegraph sync`；不阻塞当回合，失败只记录状态不打断。
-- 需要提问的情况：CLI 安装 / npx 首次拉取失败（网络、权限）；`init` 或 `sync` 报错且原因不明。提供「重试」「跳过（本会话不再尝试）」「查看详情」。
+- 触发：开启后会话首次进入项目根（`projectRoot: serena` → 最近的 `.serena/project.yml` 或 `.git`）。
+- 缺 `uv`/`uvx`：提问并展示官方安装命令（Windows `powershell -ExecutionPolicy ByPass -c "irm
+  https://astral.sh/uv/install.ps1 | iex"`；其它平台 `curl -LsSf https://astral.sh/uv/install.sh | sh`），
+  选 Agent 安装则执行，并把 `~/.local/bin` 等候选目录加入 PATH。
+- 步骤：`uvx --from serena-agent==2.1.0 --python 3.13 serena project index .`。实测该命令在项目
+  未配置时会**自动创建** `.serena/project.yml`、`project.local.yml`、`.gitignore`、`memories/`，
+  并完成符号索引（MCP 启动同样会生成配置，两条路径都幂等）。
+- 就绪：`.serena/project.yml` 存在。MCP 实例不等索引（`gated: false`）。
+- 降级：索引失败或超时但 `.serena/project.yml` 已存在 → `ready` 并附提示「索引未完成，MCP 仍可用」；
+  连配置都没有 → `failed`，可重试。超时 5 分钟。
 
-### Serena（项目级）
+### Sidegraph（项目级，门控）
 
-- 现状：会话进入项目根后直接启动 `serena start-mcp-server --project-from-cwd`。实测（在当前仓库启动 Serena 时）服务器会自动创建 `.serena/project.yml`、`project.local.yml`、`.gitignore` 与 `memories/`；不需要预先写项目配置。见 [provider.json](../providers/serena/provider.json)。
-- 触发：开启 Serena 后，会话首次进入项目根（`projectRoot: serena` 解析出的根）。
-- 就绪判断：`<root>/.serena/project.yml` 存在（服务启动后自动出现）。
-- 自动步骤：
-  1. 正常注册并启动该项目的 Serena MCP 实例；首次启动会自动生成 `.serena/project.yml` 等项目配置（已实测）。
-  2. 后台预热符号索引：`serena project index <root>`（把符号写入 LSP 缓存，加速首次符号操作）。索引失败不阻塞 MCP；工具仍可按需工作。
-  3. 刷新：项目文件变化后按需再次 `serena project index <root>`（同一 debounce 策略）； Serena 的操作通常会按需启动语言服务器，首次符号操作可能较慢，属于正常。
-- 启动顺序：MCP 实例可直接按现有流程启动，不需要等 bootstrap；索引步骤在实例启动后异步执行。
-- 需要提问的情况：`uv` / `uvx` 缺失（询问是否允许自动安装 `uv`，或让用户提供路径）；Python 3.13 / 语言服务器下载失败；`project index` 超时（可降级为仅创建 `project.yml`，询问是否跳过索引直接启动 MCP）。
-- 注意：技能文本里“首次操作可能等待语言服务器启动”的说明保留；自动索引完成后该提示仍然成立。
-
-### Sidegraph（项目级）
-
-- 现状：仅启动 `sidegraph-mcp`；依赖 `graphify-out/graph.json` 与 `.sidegraph/` store，均需手工准备。见 [provider.json](../providers/sidegraph/provider.json) 与 `providers/sidegraph/skills/setup/SKILL.md`。
-- 触发：开启 Sidegraph 后，会话首次进入项目根（`projectRoot: git`）。
-- 就绪判断：`<root>/.sidegraph/`（store）与 `<root>/graphify-out/graph.json`（graph）都存在。
-- 自动步骤（按顺序，幂等）：
-  1. 检查 `graphify` 命令：缺失时**先问用户**是否允许安装 `uv tool install "graphifyy==0.9.90"`（这是系统级工具安装，属于需要明确授权的动作）；问题提供「允许本次 / 总是允许 / 跳过」。
-  2. 构建图：在项目根执行 `graphify update .`，环境变量 `GRAPHIFY_NO_AUTO_REFRESH=1`（避免 Graphify 改写其它宿主的 skills）。
-  3. 确保根 `.gitignore` 含 `graphify-out/`；没有则追加一行（UTF-8，不破坏原内容）。
-  4. 初始化 store：`uvx --from sidegraph==0.41.0 --python 3.13 sidegraph-init --no-hooks`（显式 `--no-hooks`，不向 Claude/Codex 写 hooks；已存在时幂等）。
-  5. 验证 `.sidegraph` 与 `graphify-out/graph.json` 存在后，注册/启动该项目的 Sidegraph MCP 实例。
-- 刷新策略：同一项目首次激活且超过阈值（建议 10 分钟）或工作区变化时，后台重跑 `graphify update .`（增量）；不阻塞回合。store 不需要重建。
-- 需要提问的情况：`graphify` 缺失（安装授权，见上）；`uv` / `uvx` 缺失；`graphify update` 失败（可能仓库太大/超时/无网络）；`sidegraph-init` 失败（提示处理文档与重试/跳过）。
-- 领域命名（domain naming）仍不在自动初始化范围：它是内容决策，应由用户在后续会话中触发 `sidegraph-name-domains`；初始化只保证“能用”。
+- 触发：开启后会话首次进入项目根（`projectRoot: git`）。
+- 步骤（全部幂等）：
+  1. 缺 `graphify` 命令：提问并展示 `uv tool install "graphifyy==0.9.90"`。用户选 Agent 安装时，
+     若 `uv/uvx` 也缺失则先走 uv 的安装提问；安装后用 `uv tool dir --bin` 找到 uv 的 bin 目录，
+     加入本次运行时的 PATH（并记在 bootstrap 服务的共享目录里，**后续刷新/重试仍然找得到**，
+     即便它不在 DSH 进程继承的 PATH 上）。安装后用 `ctx.which('graphify')` 重新确认。
+  2. `graphify update .`（cwd = 项目根，env `GRAPHIFY_NO_AUTO_REFRESH=1`，超时 10 分钟）。
+     若失败但已有 `graphify-out/graph.json` → 继续并带提示；否则 `failed`。
+  3. 在根 `.gitignore` 追加 `graphify-out/`（已存在等价行/注释则不加；保留原内容与无换行结尾）。
+  4. `.sidegraph` 不存在时运行
+     `uvx --from sidegraph==0.41.0 --python 3.13 sidegraph-init --no-hooks --no-settings`
+     （`--no-hooks` 不装 git hooks；`--no-settings` 不写 `.claude/settings.json` 且不出现交互提示；
+     在真实 git 仓库的探针里，该命令还会写 `.ignore` 让搜索跳过 `.sidegraph/`，并记录 git config
+     `sidegraph.graphRefresh=false`）。
+  5. 验证 `.sidegraph/` 与 `graphify-out/graph.json` 都存在 → `ready`，随后才注册项目 MCP
+     （`sidegraph-mcp`）；否则 `failed`。
+- 超时：graphify update 10 分钟、sidegraph-init 5 分钟、安装 10 分钟。
+- 领域命名（domain naming）仍不在自动初始化范围内（内容决策，后续由用户在会话中用
+  `sidegraph-name-domains` 触发）。
 
 ### Context Mode（会话级）
 
-- 无需显式初始化：首次启动 MCP 进程时自动创建项目数据库（`~/.context-mode/projects/<hash>/context.db`）；journal 在首个用户提示时由 hook 写入；索引在首次 `ctx_index` / 自动大结果外置时按需生成。
-- 首次会话已自动启动实例（已有实现）；无需建索引命令，也不调用 `ctx_doctor` / `ctx_upgrade`（保持隐藏）。
-- 唯一保持的自动行为：启用后首个模型回合启动会话级实例；如 Node 版本或 npx 拉取失败，走失败提示 + 重试。
+无需初始化：MCP 进程首次启动时自动创建项目数据库；journal 在首个用户提示写入；索引按需生成。
+不变。
 
-## 3. 公共实现结构
+## 3. 实现位置
 
-- 新模块 `src/host/bootstrap/`：
-  - `definitions.js`：每个 Provider 的初始化定义（就绪检测、命令步骤、环境变量、超时、需要提问的模板）。
-  - `runner.js`：状态机与执行器 —— 单飞去重（key：`providerId + '\0' + root`）、步骤顺序执行、超时与取消、输出截断、失败上抛；注入 `runner` 依赖便于单测。
-  - `questions.js`：把授权问题转换为 `ctx.userQuestions.ask(...)` 的请求（单问题 + 选项：允许本次 / 总是允许 / 跳过 + detail 说明）；记录本次回答，`总是允许` 记住到内存（必要时持久化到 Provider 配置）。
-- Provider 清单增加可选 `bootstrap` 标识（或 `initProfile: 'codegraph' | 'serena' | 'sidegraph'`），Hub 只做路由，具体定义在 `bootstrap/definitions.js`；新增 Provider 时按需加定义。
-- 生命周期接入：
-  - `global.js`（CodeGraph）与 `project.js`（Serena / Sidegraph）在 `activate()` 拿到项目根后调用 `host.ensureBootstrap(provider, root, agent, signal)`；任务 fire-and-forget，完成后回调刷新/启动 MCP 实例。
-  - bootstrap 未 ready 前，Provider 状态为 `initializing`（或沿用 `waiting` 并附 `bootstrap` 子状态）；MCP 实例在 ready 后注册，从而第一轮就有可用工具（若握手延迟，仍按既有规则下一模型步骤生效）。
-  - 关闭开关 / Provider 卸载：取消运行中的 bootstrap 子进程（AbortSignal），清状态；`retry` 按钮重置 failed 状态并重新执行。
-- 状态与 UI：
-  - `state.providers[].bootstrap = { state: 'checking'|'asking'|'running'|'ready'|'failed'|'skipped', step, message, root }`；
-  - 设置页卡片在状态行下方显示「正在准备 CodeGraph 索引…」/「初始化失败：<原因>」+「重试」按钮（本地化 en/zh）；
-  - 用户提问走原生 `userQuestions` 卡片（与 `ask_user_question` 相同），不新增自建设置项。
-- 日志：每个初始化任务保留最近 ≤ 2 KB 输出到 `bootstrap.log`（仅内存/状态，不写入仓库）；失败时详情可在 UI 展开。
+| 位置 | 作用 |
+|---|---|
+| `src/host/bootstrap/shell.js` | PATH 查找（`whichSync`，支持额外目录与 Windows PATHEXT）、`createExec`（固定 argv、Windows `.cmd` 包装、进程树超时/中止、输出截断、stdin 关闭） |
+| `src/host/bootstrap/questions.js` | `buildInstallQuestion` / `askInstallChoice`：构造原生问题（含命令代码块与四个选项），把 label 映射为动作；无服务/失败时返回 `manual` |
+| `src/host/bootstrap/definitions.js` | 三个 Provider 的 `run(ctx)` 定义、`ensureGitignoreEntry`、`REFRESH_MS`、`GRAPHIFY_VERSION` |
+| `src/host/bootstrap/runner.js` | 单飞状态机、步骤日志、提问包装与「总是允许」、共享 bin 目录、`ensure/view/roots/retryProvider/cancel/shutdown` |
+| `src/host/bootstrap/index.js` | 导出入口 |
+| `src/host/scopes/global.js` | CodeGraph：根解析（git 根）、门控（ready 后才 `startInstance`）、`primaryAgent`、关闭时 `cancelBootstrap` |
+| `src/host/scopes/project.js` | 项目实例拆成 `ensureInstanceFor`（不注册）与 `startInstance`（门控后注册）；`ensureBootstrapFor` 在每次绑定时触发；`view` 对未启动实例报 `waiting`；关闭时取消 |
+| `src/host/hub.js` | 新选项 `bootstrap`；`host.ensureBootstrap/cancelBootstrap/bootstrapView`；`state.providers[].bootstrap`；`retry()` 先重跑非 ready 的初始化再走策略重试；`shutdown()` 释放 |
+| `src/host/catalog.js` | 校验 `provider.json` 的 `bootstrap` 必须是已知定义之一 |
+| `providers/*/provider.json` | CodeGraph / Serena / Sidegraph 增加 `bootstrap` 字段与更新后的前置说明；Context Mode 不变 |
+| `index.js` | 创建 bootstrap 服务（`ctx.userQuestions`、`installConsent` 读写），Config 新增 `installConsent`（volatile dict），传入 `createHub` |
+| `client.js` | 卡片初始化状态行（中英）、需安装提示、命令代码块、日志 `<details>`、重试按钮文案（`重试初始化` / `我已安装，重新检查`）、初始化进行中时轮询刷新；页首说明更新 |
+
+`state.providers[].bootstrap` 结构（仅启用时非 null）：
+
+```json
+{
+  "state": "checking | asking | running | ready | failed | needs-install | skipped",
+  "step": "正在建立 CodeGraph 索引…",
+  "message": "失败原因或降级提示",
+  "command": "需要用户执行或已执行的命令（可见时）",
+  "root": "<项目根>",
+  "log": "最近 ≤2000 字符的步骤日志",
+  "updatedAt": 1234567890
+}
+```
+
+多个项目根时聚合优先级：`asking` > `failed` > `needs-install` > `running` > `checking` >
+`skipped` > `ready`。
 
 ## 4. 状态机
 
 ```
-idle ──触发──> checking ──已就绪──> ready
-                    │
-                    ├─需授权─> asking ──允许──> running ──成功──> ready
-                    │                     └─拒绝──> skipped
-                    └─需要步骤─> running ──失败──> failed ──重试/提问──> asking/running
+idle ──首次激活──> checking ──无需操作/成功──> running ──成功──> ready
+                        │                        │
+                        ├─缺工具──> asking ──让 Agent 安装──> running
+                        │              ├─我自己安装──> needs-install ──「重新检查」──> checking
+                        │              ├─总是让 Agent 安装（记住）──> running
+                        │              └─跳过──> skipped ──「重试初始化」──> checking
+                        └─失败/超时──> failed ──「重试初始化」──> checking
 ```
 
-- 同一 `provider + root` 同时只有一个任务；其它会话/激活复用它（等待同一个 Promise）。
-- 成功 / skipped 的结果放在内存 Map；同一会话内不重复询问。
-- 任务取消：Provider 关闭 / 插件卸载 / 会话释放不取消已启动的系统安装，但取消后续步骤与状态更新。
+- 同一 `provider + root` 同时只有一个任务；后续 `ensure()` 复用同一个 Promise。
+- `ready` 且 `now - finishedAt < refreshMs`（默认 10 分钟）时直接复用；超过后下一次 `ensure()`
+  启动一个刷新任务（CodeGraph → `sync`；Serena → 再索引；Sidegraph → `graphify update`，
+  store 已存在不重建）。刷新失败状态为 `failed`，但已经运行中的 MCP 实例不被停止。
+- `retryProvider(providerId, agent?)` 只重跑 `failed / needs-install / skipped` 的任务，使用记录里
+  最近一次会话的 agent 提问（缺省时用策略给出的 `primaryAgent`；没有 agent 时无提问降级）。
+- 关闭 Provider：`cancel(providerId)` 中止并删除该 Provider 的所有记录，卡片不再显示；
+  重新开启后下一次激活重新开始。
 
-## 5. 失败与授权问题示例
+## 5. 失败与提问示例（实际文案）
 
-- **CodeGraph CLI 缺失**：可直接用 npx 固定版本（不提问）；npx 拉取失败时问：
-  - 「CodeGraph 初始化失败：无法下载 codegraph@1.6.7。要重试还是跳过？」
-  - 选项：`重试` / `本会话跳过`。
-- **Sidegraph 缺 Graphify**：
-  - 「Sidegraph 需要 Graphify 引擎来建立代码图谱。是否允许运行 `uv tool install graphifyy==0.9.90`？安装后会在本机 ^ 用户工具目录增加 graphify 命令（不会写入仓库）。」
-  - 选项：`总是允许` / `仅本次允许` / `跳过 Sidegraph`。
-- **uv / uvx 缺失**：
-  - 「Serena / Sidegraph 需要 uv 工具运行器，当前 PATH 中没有 uvx。是否允许自动安装 uv？」
-  - 选项：`总是允许` / `仅本次允许` / `跳过`（说明安装方式与影响）。
-- **索引失败 / 超时**：
-  - 「CodeGraph 为 <root> 建立索引失败（超时 120s）：<最后一行输出>。重试、跳过还是稍后处理？」
-  - 选项：`重试` / `跳过`。
+- Sidegraph 缺 Graphify：
+  - 标题：`Sidegraph 需要 Graphify 引擎`
+  - 问题：`Sidegraph 需要 Graphify 引擎来构建代码图谱，但本机 PATH 中没有找到 graphify。是否让 Agent 安装？`
+  - 详情：作用说明 + 代码块 `uv tool install "graphifyy==0.9.90"`
+  - 选项：`让 Agent 安装` / `我自己安装` / `总是让 Agent 自动安装` / `跳过`（各带一句说明）
+- 缺 uv：标题 `uv 工具运行器安装授权`，问题含 `Serena 需要 uv 工具运行器…`，详情为官方安装命令。
+- 缺 CodeGraph CLI：标题 `CodeGraph 命令行工具安装授权`，命令
+  `npm install -g @colbymchenry/codegraph@1.6.7`。
+- 失败卡片：`初始化失败：<原因>` + `请在终端执行` + 命令 + `查看初始化日志` + `重试初始化`。
+- `needs-install` 卡片：`需要先安装` + 提示 + 命令 + `我已安装，重新检查` + 日志。
 
-以上问题都通过 `userQuestions.ask()` 呈现，不依赖模型主动调用工具；回答仅用于初始化决策，不改变会话权限模式。
+## 6. 测试与验收
 
-## 6. 需要确认的默认决策
+- 单测 `test/bootstrap.test.mjs`（17 个）覆盖：
+  - 问题标签→动作映射、自由文本不可执行、无提问服务降级 manual；
+  - Sidegraph：缺 graphify 提问→Agent 安装→graphify update（带 `GRAPHIFY_NO_AUTO_REFRESH=1`）→
+    `sidegraph-init --no-hooks --no-settings`→ready；自行安装不执行命令且 `needs-install` 带命令、
+    工具出现后重试不再提问；跳过不重问；「总是允许」跨项目记住；缺 uv 时先问 uv、先装 uv；
+    无提问服务时仍展示命令；**Agent 安装的 uv bin 目录跨任务记住**（刷新不再重问）；
+  - CodeGraph：init / 已索引则 sync / 缺 CLI 先问再 npm 安装 / 自行安装 / 失败不自动重试而重试成功；
+  - Serena：`project index` 生成 `project.yml`、不门控、缺 uv 先问、索引失败但已有配置时降级 ready；
+  - Runner：单飞、10 分钟刷新窗口、取消、关闭、刷新失败保留 MCP、默认 `refreshMs`；
+  - `ensureGitignoreEntry` 幂等；`createExec` 真实进程退出码 / 超时 / 中止 / 命令不存在。
+- Hub 集成（`test/hub.test.mjs` 中 3 个）：门控的项目实例在 ready 前不注册并呈 `waiting`、
+  `state.bootstrap` 完整、MCP 失败重试不重跑 ready 的初始化、关闭清状态并取消；全局 CodeGraph
+  等 `.codegraph` 建好后才注册 MCP、debounce 内不重跑；缺工具时卡片得到 `needs-install` 与命令。
+- 全量：`npm test` 48 项通过；`node scripts/check.mjs` 通过。
+- 沙盒真实验收（`enhance`，项目 `projB`，真实模型回合 + 设置页）：
+  1. 设置页开启 CodeGraph / Serena / Sidegraph。
+  2. 在会话里发一条消息：CodeGraph 自动 `codegraph init -y <root>`（`.codegraph/` 生成，MCP 1 个工具）；
+     Serena 自动 `serena project index .`（`.serena/project.yml` 等生成，MCP 22 个工具）。
+  3. Sidegraph 弹出原生问题卡片，显示安装命令与四个选项；选择「让 Agent 安装」并提交后，
+     Agent 成功执行 `uv tool install "graphifyy==0.9.90"`（输出 "Installed 2 executables: graphify, graphify-mcp"）。
+  4. 该项目当时没有任何受支持的源码文件：`graphify update .` 以退出码 1 失败（"No code files
+     found - nothing to rebuild."），卡片显示 `初始化失败：…`、命令 `graphify update .`、日志与
+     「重试初始化」按钮——失败路径符合预期。
+  5. 加入两个 JS 源文件、修正「uv bin 目录跨任务丢失」的问题并重启沙盒后再次发消息：
+     CodeGraph 走 `sync`（"Synced 2 changed files"）、Serena 索引完成、Sidegraph
+     `graphify update .` 生成 `graphify-out/graph.json`、`sidegraph-init --no-hooks --no-settings`
+     生成 `.sidegraph/`、`.gitignore` 含 `graphify-out/`；三者卡片都显示「初始化完成」，
+     MCP 分别连接 1 / 22 / 27 个工具。未生成 `.claude/`、`.mcp.json`。
+- 不回归：原有 28 个单测、`scripts/check.mjs`、发布流程检查全部通过。
 
-1. CodeGraph 的 CLI：优先 PATH 上的 `codegraph`，缺失时用内置 `npx --yes @colbymchenry/codegraph@1.6.7`（MCP 启动同样回退）；是否接受把 MCP 入口统一为 npx 固定版本（避免用户全局安装）？
-2. 系统级安装（Graphify / uv）先提问一次并记住「总是允许」；Provider 自身初始化（codegraph init、serena project index、graphify update、sidegraph-init、.gitignore 追加）按“开关即同意”自动执行、不再询问。是否同意？
-3. 刷新 debounce 阈值建议 10 分钟；是否需要更短（如每次会话首个回合）？
-4. Serena 的索引若超时可降级为仅创建 project.yml 并启动 MCP；是否接受这种降级？
+## 7. 已知边界 / 后续
 
-## 7. 测试与验收
-
-- 单测（fake runner）：
-  - 每个 Provider：未初始化 → 自动执行步骤 → ready；已就绪 → 跳过；
-  - CodeGraph：`.codegraph` 缺失触发 init，存在触发 sync；CLI 缺失走 npx；失败进入 failed 并可 retry；
-  - Serena：project.yml 缺失触发 project index；uvx 缺失走提问；超时降级分支；
-  - Sidegraph：graphify 缺失触发提问（允许/跳过/总是允许）；`--no-hooks` 必带；`.gitignore` 追加幂等；store 已存在跳过 sidegraph-init；
-  - 并发单飞：两个会话同时激活同一项目只跑一个任务；
-  - 状态：state.bootstrap 变化、关闭开关取消、retry 重新执行。
-- 沙盒真实验收：全新 git 项目 → 开启 Provider → 发一条消息 → 自动出现 `.codegraph/`、`.serena/project.yml`、`graphify-out/graph.json` + `.sidegraph/`，卡片显示 ready，工具在后续步骤可见。
-- 不回归：已有 28 个单测、`scripts/check.mjs`、`dsh_project_check`、发布流程。
+- 提问文案目前为中文（界面其余文案中英双语）；如需英文提问可在 `questions.js` 按宿主语言选择。
+- 刷新调度是"下一次激活时检查是否超过 10 分钟"，不是后台定时器；没有会话活动时不会主动刷新。
+- 「总是允许」持久化依赖宿主的 `settings.update`；宿主没有设置服务时只在当前进程内生效。
+- `refreshMs`、各步骤超时与 Graphify 版本是内置常量，暂未做成设置项。
+- 仅支持内置定义（`provider.json` 的 `bootstrap` 必须是 `codegraph | serena | sidegraph`）；
+  自定义 Provider 若需初始化，要在 `definitions.js` 增加一个定义并登记 id。

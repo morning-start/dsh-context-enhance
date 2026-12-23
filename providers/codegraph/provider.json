@@ -9,8 +9,8 @@
   "upstreamVersion": "1.6.7",
   "serverName": "codegraph",
   "requirements": {
-    "en": "Requires the codegraph CLI on PATH (npm: @colbymchenry/codegraph). A repository must be indexed with codegraph init.",
-    "zh": "需要 PATH 中有 codegraph 命令（npm: @colbymchenry/codegraph）；目标仓库需先用 codegraph init 建立索引。"
+    "en": "Requires the codegraph CLI (npm: @colbymchenry/codegraph). With the switch on, the first session in a project runs codegraph init (or sync) automatically; if the CLI is missing, you are asked whether the Agent should install it or you install it yourself.",
+    "zh": "需要 codegraph 命令行工具（npm: @colbymchenry/codegraph）。开启开关后，会话首次进入项目会自动执行 codegraph init（已有索引则 sync）；未安装时会展示安装命令，由你选择让 Agent 安装或自行安装。"
   },
   "mcp": {
     "transport": "stdio",
@@ -25,5 +25,6 @@
     "dir": "skills",
     "namePrefix": "codegraph-"
   },
-  "scope": "global"
+  "scope": "global",
+  "bootstrap": "codegraph"
 }

@@ -7,8 +7,8 @@
  * to the strategy registered for a provider's `scope`.
  */
 
-import { realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 
 /** How long an instance stays warm after its last session is gone. */
 export const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
@@ -57,6 +57,26 @@ export function readSessionId(agent) {
     if (agent?.id !== undefined && agent?.id !== null) return String(agent.id)
   } catch { /* ignore */ }
   return undefined
+}
+
+/** Walk up from `start` until a directory containing any marker exists. */
+export function findMarkerDir(start, markers) {
+  let current = start
+  for (;;) {
+    for (const marker of markers) {
+      if (existsSync(join(current, marker))) return current
+    }
+    const parent = dirname(current)
+    if (parent === current) return undefined
+    current = parent
+  }
+}
+
+/** Nearest git project root at or above `cwd`; the directory itself when there is none. */
+export function resolveGitRoot(cwd) {
+  const base = canonicalDir(cwd)
+  const found = findMarkerDir(base, ['.git'])
+  return found === undefined ? base : canonicalDir(found)
 }
 
 /** A UI string available in both locales. */

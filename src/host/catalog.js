@@ -12,6 +12,7 @@ import { parseFrontmatter } from './frontmatter.js'
 import { defaultScopeDefinitions, resolveScope } from './scopes/index.js'
 import { categoryIds, riskIds } from './taxonomy.js'
 import { toolPipelineIds } from './pipelines/index.js'
+import { bootstrapIds } from './bootstrap/definitions.js'
 
 export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
 export const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
@@ -141,6 +142,10 @@ function loadProvider(providerDir, id) {
     throw new Error(`provider "${id}" tools.deny must be an array of non-empty tool names`)
   }
 
+  const bootstrap = manifest.bootstrap
+  if (bootstrap !== undefined && (typeof bootstrap !== 'string' || !bootstrapIds.includes(bootstrap))) {
+    throw new Error(`provider "${id}" bootstrap must be one of: ${bootstrapIds.join(', ')}`)
+  }
   const skills = loadSkills(providerDir, id, manifest)
 
   return {
@@ -154,6 +159,7 @@ function loadProvider(providerDir, id) {
     serverName,
     scope,
     ...scopeFields,
+    ...(bootstrap === undefined ? {} : { bootstrap }),
     category,
     risks: [...new Set(risks)],
     toolPipeline,

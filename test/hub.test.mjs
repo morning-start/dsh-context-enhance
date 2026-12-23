@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { loadCatalog } from '../src/host/catalog.js'
 import { createHub, ROW_ID } from '../src/host/hub.js'
 import { defaultScopeDefinitions } from '../src/host/scopes/index.js'
+import { createBootstrap } from '../src/host/bootstrap/index.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const { providers } = loadCatalog(root)
@@ -26,6 +27,7 @@ function createEnv({
   scopeDefinitions,
   runHook,
   configValues = {},
+  bootstrap,
 } = {}) {
   const configState = { enabled: { ...initialEnabled }, ...configValues }
   const servers = new Map(serverList.map(server => [
@@ -154,6 +156,7 @@ function createEnv({
   }
   env.hub = createHub({
     ctx, config, providers: providerList, version: '0.1.0', idleTtlMs, scopeDefinitions, runHook,
+    ...(bootstrap === undefined ? {} : { bootstrap }),
     createScope: (_context, agent) => ({
       ctx: { skills: agent.ctx.skills, tools: agent.ctx.tools },
       dispose: async () => {},
@@ -1051,5 +1054,164 @@ test('context-mode journals user prompts, injects the SessionStart notice once, 
   } finally {
     await env.dispose()
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------- provider auto-init
+
+test('auto-init: a gated project provider starts its MCP only after bootstrap ready; state exposes bootstrap and retry does not re-run a ready init', async () => {
+  const rootA = makeProject()
+  const bins = new Set(['uv', 'uvx'])
+  const calls = []
+  const exec = async spec => {
+    calls.push(spec)
+    if (spec.command === 'uv' && spec.args[0] === 'tool' && spec.args[1] === 'install') { bins.add('graphify'); return { ok: true, code: 0 } }
+    if (spec.command === 'graphify') {
+      mkdirSync(join(spec.cwd, 'graphify-out'), { recursive: true })
+      writeFileSync(join(spec.cwd, 'graphify-out', 'graph.json'), '{}')
+      return { ok: true, code: 0 }
+    }
+    if (spec.command === 'uvx' && spec.args.includes('sidegraph-init')) {
+      mkdirSync(join(spec.cwd, '.sidegraph'), { recursive: true })
+      return { ok: true, code: 0 }
+    }
+    return { ok: true, code: 0 }
+  }
+  const asked = []
+  const userQuestions = {
+    async ask(request) {
+      asked.push(request)
+      return { answers: [{ id: request.questions[0].id, selected: ['让 Agent 安装'] }] }
+    },
+  }
+  const bootstrap = createBootstrap({
+    exec,
+    which: command => (bins.has(command) ? `/fake/bin/${command}` : undefined),
+    getUserQuestions: () => userQuestions,
+    warn: () => {},
+  })
+  const env = createEnv({ bootstrap })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('sidegraph', true)
+    const a = env.addAgent('a', rootA)
+    env.claim(a)
+    assert.equal(env.registered.size, 0, 'gated: the MCP instance waits for the initialization')
+    let view = env.hub.state().providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.phase, 'waiting', 'a gated instance that has not started is not reported as ready')
+    assert.ok(['checking', 'asking', 'running'].includes(view.bootstrap.state), `unexpected bootstrap state ${view.bootstrap.state}`)
+    await env.waitUntil(() => env.registered.size === 1)
+    view = env.hub.state().providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.bootstrap.state, 'ready')
+    assert.equal(view.bootstrap.command, null)
+    assert.ok(samePath(view.bootstrap.root, rootA))
+    const name = [...env.registered.keys()][0]
+    env.connect(name, ['get_task_context'])
+    await env.hub.reconcile()
+    view = env.hub.state().providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.phase, 'ready')
+    assert.equal(asked.length, 1)
+    assert.match(asked[0].questions[0].detail, /graphifyy==0\.9\.90/)
+    assert.ok(calls.some(spec => spec.command === 'graphify' && spec.env.GRAPHIFY_NO_AUTO_REFRESH === '1'))
+    assert.ok(calls.some(spec => spec.command === 'uvx' && spec.args.includes('--no-hooks') && spec.args.includes('--no-settings')))
+
+    // A failed MCP connection is retried by restarting the instance; the ready bootstrap is reused.
+    env.servers.get(name).status = { state: 'failed', reason: 'gave-up', lastError: 'spawn failed' }
+    await env.hub.reconcile()
+    view = env.hub.state().providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.phase, 'failed')
+    const callCount = calls.length
+    const state = await env.hub.retry('sidegraph')
+    view = state.providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.phase, 'starting')
+    assert.equal(env.registered.size, 1)
+    assert.equal(view.bootstrap.state, 'ready')
+    assert.equal(calls.length, callCount, 'ready initialization is not run again')
+
+    // Switching off cancels the initialization and clears its state.
+    await env.hub.setEnabled('sidegraph', false)
+    view = env.hub.state().providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.bootstrap, null)
+    assert.equal(env.registered.size, 0)
+  } finally {
+    await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
+  }
+})
+
+test('auto-init: the global CodeGraph MCP waits for the project index and state carries the bootstrap summary', async () => {
+  const rootA = makeProject()
+  const bins = new Set(['codegraph'])
+  const calls = []
+  const exec = async spec => {
+    calls.push(spec)
+    if (spec.command === 'codegraph' && spec.args[0] === 'init') {
+      mkdirSync(join(spec.cwd, '.codegraph'), { recursive: true })
+      return { ok: true, code: 0 }
+    }
+    return { ok: true, code: 0 }
+  }
+  const bootstrap = createBootstrap({
+    exec,
+    which: command => (bins.has(command) ? `/fake/bin/${command}` : undefined),
+    warn: () => {},
+  })
+  const env = createEnv({ bootstrap })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('codegraph', true)
+    const a = env.addAgent('a', rootA)
+    env.claim(a)
+    assert.equal(env.registered.size, 0, 'no global MCP before the project has an index')
+    await env.waitUntil(() => env.registered.size === 1)
+    const view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+    assert.equal(view.bootstrap.state, 'ready')
+    assert.ok(samePath(view.bootstrap.root, rootA))
+    const init = calls.find(spec => spec.command === 'codegraph')
+    assert.equal(init.args[0], 'init')
+    assert.equal(init.args[1], '-y')
+    assert.ok(samePath(init.args[2], rootA))
+
+    // Another activation inside the debounce window does not run the indexer again.
+    const count = calls.length
+    env.claim(a)
+    await env.wait(30)
+    assert.equal(calls.length, count)
+    assert.equal(env.hub.state().providers.find(provider => provider.id === 'codegraph').bootstrap.state, 'ready')
+  } finally {
+    await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
+  }
+})
+
+test('auto-init: a missing tool surfaces the install command on the card (needs-install) and no MCP starts', async () => {
+  const rootA = makeProject()
+  const bins = new Set(['uv', 'uvx'])
+  const calls = []
+  const bootstrap = createBootstrap({
+    exec: async spec => { calls.push(spec); return { ok: true, code: 0 } },
+    which: command => (bins.has(command) ? `/fake/bin/${command}` : undefined),
+    getUserQuestions: () => undefined,
+    warn: () => {},
+  })
+  const env = createEnv({ bootstrap })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('sidegraph', true)
+    const a = env.addAgent('a', rootA)
+    env.claim(a)
+    await env.waitUntil(() => env.hub.state().providers.find(provider => provider.id === 'sidegraph').bootstrap?.state === 'needs-install')
+    const view = env.hub.state().providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(view.bootstrap.state, 'needs-install')
+    assert.equal(view.bootstrap.command, 'uv tool install "graphifyy==0.9.90"')
+    assert.match(view.bootstrap.message, /重新检查/)
+    assert.equal(env.registered.size, 0)
+    assert.equal(calls.length, 0, 'nothing runs until the person chooses or installs it')
+  } finally {
+    await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
   }
 })

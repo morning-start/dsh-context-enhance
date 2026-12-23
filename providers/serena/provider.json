@@ -9,8 +9,8 @@
   "upstreamVersion": "2.1.0",
   "serverName": "serena",
   "requirements": {
-    "en": "Requires uv/uvx. The pinned serena-agent==2.1.0 package and Python 3.13 may be downloaded on first use; some languages need their own runtime or language server. Starts automatically for a session's project root: one instance per project, shared by sessions in the same project.",
-    "zh": "需要 uv/uvx；首次启动会拉取固定版本 serena-agent==2.1.0 与 Python 3.13，部分语言还需要对应的运行时或语言服务器。会在会话使用其项目根目录时自动启动：每个项目一个实例，同项目的会话共享。"
+    "en": "Requires uv/uvx (you are asked before the Agent installs it). The pinned serena-agent==2.1.0 package and Python 3.13 may be downloaded on first use; some languages need their own runtime or language server. On first use the project's .serena/ config is generated and its symbols are indexed automatically; the MCP instance is pooled per project.",
+    "zh": "需要 uv/uvx（由 Agent 安装前会先询问）。首次启动会拉取固定版本 serena-agent==2.1.0 与 Python 3.13，部分语言还需要对应的运行时或语言服务器。首次使用时会自动生成项目的 .serena/ 配置并预热符号索引；MCP 实例按项目共享。"
   },
   "mcp": {
     "transport": "stdio",
@@ -38,5 +38,6 @@
     "dir": "skills"
   },
   "scope": "project",
-  "projectRoot": "serena"
+  "projectRoot": "serena",
+  "bootstrap": "serena"
 }

@@ -32,6 +32,13 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 - **懒加载**：打开开关只写配置并注册零成本的技能清单（全局技能 / 会话作用域技能），**不启动
   MCP 进程**。仅打开/恢复一个会话也不会启动；在会话首次发起模型回合
   （`agent/inbox/claimed`，`agent/pre-step` 兜底）时才按需启动，并在会话释放后空闲回收。
+- **自动初始化**：打开开关即表示同意该 Provider 自动完成自身初始化。首次使用时 Hub 在后台
+  建立索引 / 生成项目配置 / 构建图谱 / 追加 `.gitignore`，并按 10 分钟 debounce 刷新；需要索引
+  或图谱的 Provider（CodeGraph、Sidegraph）等初始化 `ready` 后才注册 MCP，Serena 立即启动并在
+  后台预热索引。缺少系统级工具（`codegraph` CLI、`uv`、Graphify 引擎）时通过 DSH 原生提问卡片
+  **展示安装命令**，由用户选「让 Agent 安装」或「我自己安装」（可记住"总是让 Agent 安装"）；
+  卡片显示初始化状态、需要执行的命令、日志与重试 / 我已安装重新检查。详见
+  [docs/AUTO_INIT.md](docs/AUTO_INIT.md)。
 - **全局只保留一个**：任意会话的首次回合启动唯一全局实例，所有会话共享；按使用它的会话计数，
   最后一个使用者释放后 5 分钟停止（下次使用再启动）。技能保持注册到全局层，开销可忽略。
 - **项目级按会话工作目录启动**：监听 `agent/created` / `agent/disposed`、`agent/inbox/claimed`，
@@ -63,9 +70,9 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 
 | Provider | 类别 | 范围 | MCP 启动方式（上游） | 技能 | 前置条件 |
 |---|---|---|---|---|---|
-| **CodeGraph** 1.6.7 | 上下文增强 | 全局 | `codegraph serve --mcp`（stdio） | 1 个：`codegraph-explore` | PATH 中有 `codegraph`（`npm i -g @colbymchenry/codegraph`）；目标仓库已 `codegraph init` |
-| **Serena** 2.1.0 | 上下文增强 | 项目级 | `uvx --from serena-agent==2.1.0 --python 3.13 serena start-mcp-server --context=ide --agent-interface tools --project-from-cwd …`（stdio，关闭 web dashboard） | 1 个：`serena` | `uv/uvx`；首次使用拉取依赖；部分语言需要对应运行时或语言服务器 |
-| **Sidegraph** 0.41.0 | 上下文增强 | 项目级 | `uvx --from sidegraph==0.41.0 --python 3.13 sidegraph-mcp --repo-root`（stdio） | 14 个：`sidegraph-explain-why`、`sidegraph-record-decision` 等 | `uv/uvx` 与 git；首次使用拉取依赖 |
+| **CodeGraph** 1.6.7 | 上下文增强 | 全局 | `codegraph serve --mcp`（stdio） | 1 个：`codegraph-explore` | `codegraph` CLI（缺失时询问并展示 `npm i -g @colbymchenry/codegraph@1.6.7`，可由 Agent 安装）；首次使用自动 `codegraph init`，已有索引则 `sync` |
+| **Serena** 2.1.0 | 上下文增强 | 项目级 | `uvx --from serena-agent==2.1.0 --python 3.13 serena start-mcp-server --context=ide --agent-interface tools --project-from-cwd …`（stdio，关闭 web dashboard） | 1 个：`serena` | `uv/uvx`（缺失时询问，可由 Agent 安装）与 Python 3.13；首次使用自动 `serena project index` 并生成 `.serena/project.yml` 等项目配置；部分语言需要对应运行时或语言服务器 |
+| **Sidegraph** 0.41.0 | 上下文增强 | 项目级 | `uvx --from sidegraph==0.41.0 --python 3.13 sidegraph-mcp --repo-root`（stdio） | 14 个：`sidegraph-explain-why`、`sidegraph-record-decision` 等 | `uv/uvx`、git 与 Graphify 引擎（`graphifyy==0.9.90`，缺失时询问并展示安装命令，可由 Agent 安装）；首次使用自动 `graphify update .`、追加 `.gitignore`、`sidegraph-init --no-hooks --no-settings` |
 | **Context Mode** 2.2.24 | 上下文节省 | 会话级 | `npx --yes context-mode@2.2.24 server --agent gemini`（stdio；DSH 工具管线适配） | 1 个原创使用技能：`context-mode-usage` | Node ≥ 24.15.0 与 `npx`；首次使用拉取 npm 包；`ctx_execute` 会在本机执行代码 |
 
 清单与文案见 [providers/codegraph/provider.json](providers/codegraph/provider.json)、
@@ -109,6 +116,12 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
      `ctx_doctor` 会被隐藏。
    - 仅打开/恢复会话、仅切换开关都不会启动；首个回合才启动。MCP 握手是异步的：技能在启动时
      同步注册，MCP 工具在连接完成后进入工具列表（通常下一次模型步骤 / 下一回合可见）。
+     同时 Hub 开始后台**自动初始化**（见 [docs/AUTO_INIT.md](docs/AUTO_INIT.md)）：CodeGraph
+     自动 `init`（已有索引则 `sync`）、Serena 自动生成 `.serena/` 并预热索引、Sidegraph 自动构建
+     图谱并初始化 `.sidegraph/`。缺少 `codegraph` CLI / `uv` / `graphify` 时，会话里会出现原生
+     提问卡片，列出安装命令与「让 Agent 安装 / 我自己安装 / 总是让 Agent 自动安装 / 跳过」；
+     选择自己安装时卡片显示命令与「我已安装，重新检查」。初始化成功 / 失败 / 需要安装都显示在
+     卡片状态行下方（含命令、日志与重试）。
 3. **项目根如何确定**：从会话工作目录向上找——Serena 找最近的 `.serena/project.yml` 或 `.git`，
    Sidegraph 找最近的 `.git`；找不到就用会话工作目录本身。因此 `repo/` 与 `repo/pkg/` 的会话
    解析到同一个项目根，共享同一个实例。
@@ -442,6 +455,47 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 「高级设置」三项输入可见，修改 `readDenyBytes` 为 8192 并保存后 `state.limits` 立即更新，
 再改回 16384 恢复默认；切到英文 + 深色主题后显示
 「Saved about 25.3 KB · 1 intercepted · 1 indexed」与英文高级设置，保存/显示均正常。
+
+### Provider 自动初始化（2026-12-23，实现后的沙盒真实验收）
+
+- **单测**：`npm test` **48/48**（新增 `test/bootstrap.test.mjs` 17 个；`test/hub.test.mjs`
+  增加 3 个集成用例）；`node scripts/check.mjs` 通过。
+- **沙盒 `enhance`**（端口 3101，`projB` 会话，真实模型回合 + 设置页 + 真实工具安装）：
+  1. 设置页（中文）开启 CodeGraph / Serena / Sidegraph，三者保持 `waiting`（仅开关不启动）。
+  2. 会话发一条真实消息后：CodeGraph 自动 `codegraph init -y <projB>`（生成 `.codegraph/`，
+     MCP `ready · 1 个工具`）；Serena 自动 `serena project index .`（生成 `.serena/project.yml`、
+     `project.local.yml`、`memories/`，MCP `ready · 22 个工具`）。
+  3. Sidegraph 在会话中弹出 DSH 原生问题卡片：标题「Sidegraph 需要 Graphify 引擎」，正文说明
+     安装影响，代码块显示 `uv tool install "graphifyy==0.9.90"`，四个可选项
+     「让 Agent 安装 / 我自己安装 / 总是让 Agent 自动安装 / 跳过」，底部「跳过 / 提交」。
+     选择「让 Agent 安装」并提交后，Agent 成功执行安装（输出 `Installed 2 executables: graphify,
+     graphify-mcp`），随后自动执行 `graphify update .`。
+  4. 当时 `projB` 没有任何受支持的源码文件：`graphify update .` 退出码 1
+     （`No code files found - nothing to rebuild.`），卡片显示
+     「初始化失败：代码图谱构建（graphify update）失败（退出码 1）：…」、`请在终端执行 graphify update .`、
+     「查看初始化日志」与「重试初始化」按钮——失败路径与门控（实例 `waiting`，0 个工具）符合预期。
+  5. 验收中实际发现并修复了两个问题：① Agent 安装 Graphify 后 uv 的 bin 目录只记录在当次任务，
+     重试/刷新会再次询问——改为 bootstrap 服务级共享目录并加单测；② 项目门控等待时聚合状态
+     被误报为 `ready`——改为 `waiting` 并加断言。
+  6. 加入两个 JS 源文件并重启沙盒（把 uv bin 目录加入 PATH，模拟"已安装"环境）后再发消息：
+     CodeGraph 走 `codegraph sync`（`Synced 2 changed files`，新增 7 个节点）、Serena 索引完成、
+     Sidegraph 完成 `graphify update .`（生成 `graphify-out/graph.json`）与
+     `sidegraph-init --no-hooks --no-settings`（生成 `.sidegraph/`），`.gitignore`
+     含 `graphify-out/`；三者卡片显示「初始化完成」，MCP 分别 `ready` 1 / 22 / 27 个工具。
+     仓库内未生成 `.claude/`、`.mcp.json`。
+  7. 手动安装路径复验：不把 uv bin 目录加入 PATH 重启后发消息，问题卡片再次出现（同时验证
+     宿主通过 `ctx.get('userQuestions')` 取到提问服务）；选「我自己安装」提交后，卡片显示
+     「需要先安装」、说明、命令 `uv tool install "graphifyy==0.9.90"` 与「我已安装，重新检查」
+     按钮（未执行任何命令，实例保持 `waiting`）；点该按钮后重新检测，因工具仍缺失而再次提问。
+     随后把 uv bin 加入 PATH 重启并发消息：全部恢复「初始化完成」，MCP 1 / 22 / 27 个工具。
+- **如实说明的未覆盖项**：真实点击「跳过」「总是让 Agent 自动安装」（选项到动作映射、
+  `skipped`、跨项目记住「总是」由单测覆盖）；「我自己安装 → 真正装好后点重新检查 → ready」的
+  真实闭环（只验证到"仍缺失时重新提问"，装好后的重试由单测覆盖）；真实缺少 `codegraph` CLI 的
+  `npm install -g` 与真实缺少 `uv` 的安装脚本（仅单测）；10 分钟 debounce 的真实等待（用假时钟
+  单测）；本轮只在中文 + 浅色界面截图，英文文案已同步加入但未再切英文复验。
+- 验收期间的一次操作失误已恢复：在错误的项目目录下执行沙盒 `up`，导致 `enhance` 沙盒的
+  profile 被重新生成；已按原索引重建 profile（重新链接本插件、重新应用全局测试模型），
+  `home/sessions` 历史未受影响，随后完成了上述验收。
 
 ## 许可
 

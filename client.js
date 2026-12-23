@@ -18,8 +18,8 @@ window.__ModuleLoader__.load({
     const EN = {
       'nav.title': 'Context enhance',
       'page.title': 'Context enhance',
-      'page.intro': 'Enable the context providers you want. Flipping a switch does not start a process by itself: each provider starts according to its loading policy only when a session uses it. Each switch manages that provider\'s MCP tools and skills together.',
-      'page.note': 'Switches take effect for new model turns. After enabling a provider, its MCP server starts on the session\'s first model turn according to its loading policy. Loading policies decide instance scope and visibility; idle instances are reclaimed automatically.',
+      'page.intro': 'Enable the context providers you want. Turning a switch on is also consent for that provider to set itself up: on first use it indexes the project, generates its config and refreshes when needed. If a system tool is missing you are shown the install command and choose whether the Agent installs it or you do. Each switch manages that provider\'s MCP tools and skills together.',
+      'page.note': 'Switches take effect for new model turns. Each provider starts according to its loading policy on the session\'s first model turn; a provider that needs an index or graph waits for its background setup to finish. Setup runs in the background and is shown under the status line. Idle instances are reclaimed automatically.',
       'page.loading': 'Reading providers…',
       'badge.skills': '{count} skills',
       'meta.tested': 'tested with',
@@ -50,6 +50,17 @@ window.__ModuleLoader__.load({
       'stats.intercepted': '{count} intercepted',
       'stats.indexed': '{count} indexed',
       'stats.resumed': '{count} resumed after compaction',
+      'init.checking': 'Checking setup…',
+      'init.asking': 'Waiting for your answer in the session…',
+      'init.running': 'Setting up: {step}',
+      'init.ready': 'Setup complete',
+      'init.failed': 'Setup failed: {message}',
+      'init.needsInstall': 'Needs an install first',
+      'init.skipped': 'Setup skipped',
+      'init.retry': 'Retry setup',
+      'init.check': 'I installed it — re-check',
+      'init.command': 'Run this in a terminal',
+      'init.log': 'View setup log',
       'limits.title': 'Advanced limits',
       'limits.desc': 'Thresholds for the tool pipeline and idle reclamation on this host. Saved values apply from the next tool call or idle period.',
       'limits.readDeny': 'Whole-file read limit (bytes)',
@@ -65,8 +76,8 @@ window.__ModuleLoader__.load({
     const ZH = {
       'nav.title': '上下文增强',
       'page.title': '上下文增强',
-      'page.intro': '按需开启上下文增强 Provider。仅打开开关不会启动进程：每个 Provider 按自己的加载策略，只在会话使用时启动。每个开关同时管理该 Provider 的 MCP 工具与技能。',
-      'page.note': '开关对新发起的模型回合生效。启用 Provider 后，MCP 服务在会话首次发起模型回合时按其加载策略启动。加载策略决定实例范围与会话可见性；空闲实例会自动回收。',
+      'page.intro': '按需开启上下文增强 Provider。打开开关即表示同意该 Provider 自动完成自身初始化：首次使用时建立索引、生成项目配置并按需刷新。若缺少系统级工具，会展示安装命令，由你选择让 Agent 安装还是自己安装。每个开关同时管理该 Provider 的 MCP 工具与技能。',
+      'page.note': '开关对新发起的模型回合生效。每个 Provider 按自己的加载策略在会话首次发起模型回合时启动；需要索引或图谱的 Provider 会等后台初始化完成后才启动 MCP。初始化在后台进行，进度显示在状态行下方。空闲实例会自动回收。',
       'page.loading': '正在读取 Provider…',
       'badge.skills': '{count} 个技能',
       'meta.tested': '适配版本',
@@ -97,6 +108,17 @@ window.__ModuleLoader__.load({
       'stats.intercepted': '拦截 {count} 次',
       'stats.indexed': '索引 {count} 次',
       'stats.resumed': '压缩后恢复 {count} 次',
+      'init.checking': '正在检查初始化状态…',
+      'init.asking': '等待你在会话中确认安装…',
+      'init.running': '正在初始化：{step}',
+      'init.ready': '初始化完成',
+      'init.failed': '初始化失败：{message}',
+      'init.needsInstall': '需要先安装',
+      'init.skipped': '已跳过初始化',
+      'init.retry': '重试初始化',
+      'init.check': '我已安装，重新检查',
+      'init.command': '请在终端执行',
+      'init.log': '查看初始化日志',
       'limits.title': '高级设置',
       'limits.desc': '本机工具管线的拦截阈值与空闲回收时间。保存后从下一次工具调用或下一个空闲周期开始生效。',
       'limits.readDeny': '整文件读取拦截阈值（字节）',
@@ -195,6 +217,46 @@ window.__ModuleLoader__.load({
 .ce-status-bad .ce-status-text { color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); }
 .ce-status-text { min-width: 0; overflow-wrap: anywhere; }
 .ce-card-detail { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.ce-bootstrap { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.ce-bootstrap .ce-dot { margin-top: 5px; }
+.ce-bootstrap-ok .ce-dot { background: var(--dsw-alias-state-success-primary, #22946e); }
+.ce-bootstrap-busy .ce-dot, .ce-bootstrap-warn .ce-dot { background: var(--dsw-alias-state-warning-primary, #c98a1b); }
+.ce-bootstrap-bad .ce-dot { background: var(--dsw-alias-state-error-primary, #c94a4a); }
+.ce-bootstrap-bad .ce-bootstrap-text { color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); }
+.ce-bootstrap-text { min-width: 0; overflow-wrap: anywhere; }
+.ce-bootstrap-command { display: flex; flex-direction: column; gap: 3px; }
+.ce-bootstrap-command-label { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.ce-command {
+  display: block;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, .08));
+  color: var(--dsw-alias-label-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ce-bootstrap-log { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.ce-bootstrap-log summary { cursor: pointer; }
+.ce-command-log {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, .08));
+  color: var(--dsw-alias-label-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .ce-card-stats { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .ce-limits { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: .5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border)); border-radius: var(--dsw-radius-xl, 12px); }
 .ce-limits-title { margin: 0; font-size: 13px; font-weight: 600; line-height: 20px; }
@@ -433,7 +495,10 @@ window.__ModuleLoader__.load({
 
         React.useEffect(() => { void refresh() }, [])
 
-        const pending = state !== null && state.providers.some(provider => provider.enabled && (provider.phase === 'starting' || provider.phase === 'reconnecting' || provider.phase === 'waiting'))
+        const pending = state !== null && state.providers.some(provider => provider.enabled && (
+          provider.phase === 'starting' || provider.phase === 'reconnecting' || provider.phase === 'waiting'
+          || (provider.bootstrap && ['checking', 'asking', 'running'].includes(provider.bootstrap.state))
+        ))
         React.useEffect(() => {
           if (!pending) return undefined
           const timer = setInterval(() => { void refresh() }, 1500)
@@ -558,6 +623,28 @@ window.__ModuleLoader__.load({
           }
         }
 
+        function bootstrapInfo(boot) {
+          const step = typeof boot.step === 'string' && boot.step !== '' && boot.step !== 'checking' ? boot.step : '…'
+          switch (boot.state) {
+            case 'checking':
+              return { tone: 'busy', text: t('init.checking') }
+            case 'asking':
+              return { tone: 'busy', text: t('init.asking') }
+            case 'running':
+              return { tone: 'busy', text: t('init.running', { step }) }
+            case 'ready':
+              return { tone: 'ok', text: typeof boot.message === 'string' && boot.message !== '' ? boot.message : t('init.ready') }
+            case 'failed':
+              return { tone: 'bad', text: t('init.failed', { message: boot.message || 'unknown' }) }
+            case 'needs-install':
+              return { tone: 'warn', text: t('init.needsInstall') }
+            case 'skipped':
+              return { tone: 'warn', text: t('init.skipped') }
+            default:
+              return null
+          }
+        }
+
         function renderProvider(provider) {
           const info = statusOf(provider)
           const name = pick(provider.name, lang)
@@ -580,7 +667,12 @@ window.__ModuleLoader__.load({
           const risks = Array.isArray(provider.risks) ? provider.risks.filter(risk => risk && typeof risk === 'object') : []
           const busy = busyId === provider.id
           const locked = busyId !== null
-          const canRetry = provider.phase === 'failed' || provider.phase === 'error'
+          const boot = provider.enabled && provider.bootstrap && typeof provider.bootstrap === 'object' ? provider.bootstrap : null
+          const bootRetry = boot !== null && ['failed', 'needs-install', 'skipped'].includes(boot.state)
+          const canRetry = provider.phase === 'failed' || provider.phase === 'error' || bootRetry
+          const retryLabel = bootRetry
+            ? (boot.state === 'needs-install' ? t('init.check') : t('init.retry'))
+            : t('action.retry')
           const meta = []
           if (provider.upstreamVersion) {
             meta.push(h('span', { key: 'version' }, t('meta.tested') + ' v' + provider.upstreamVersion))
@@ -629,6 +721,35 @@ window.__ModuleLoader__.load({
           if (info.detail !== null && info.detail !== undefined) {
             body.push(h('p', { key: 'detail', className: 'ce-card-detail' }, info.detail))
           }
+          if (boot !== null) {
+            const bootInfo = bootstrapInfo(boot)
+            if (bootInfo !== null) {
+              body.push(h('div', {
+                key: 'bootstrap',
+                className: 'ce-bootstrap ce-bootstrap-' + bootInfo.tone,
+                'data-state': boot.state,
+                role: 'status',
+              }, [
+                h('span', { key: 'dot', className: 'ce-dot', 'aria-hidden': true }),
+                h('span', { key: 'text', className: 'ce-bootstrap-text' }, bootInfo.text),
+              ]))
+            }
+            if (boot.state === 'needs-install' && typeof boot.message === 'string' && boot.message !== '') {
+              body.push(h('p', { key: 'bootstrapMessage', className: 'ce-card-detail' }, boot.message))
+            }
+            if (typeof boot.command === 'string' && boot.command !== '' && ['needs-install', 'failed', 'skipped'].includes(boot.state)) {
+              body.push(h('div', { key: 'bootstrapCommand', className: 'ce-bootstrap-command' }, [
+                h('span', { key: 'label', className: 'ce-bootstrap-command-label' }, t('init.command')),
+                h('code', { key: 'code', className: 'ce-command' }, boot.command),
+              ]))
+            }
+            if (typeof boot.log === 'string' && boot.log !== '' && ['failed', 'needs-install', 'skipped'].includes(boot.state)) {
+              body.push(h('details', { key: 'bootstrapLog', className: 'ce-bootstrap-log' }, [
+                h('summary', { key: 'summary' }, t('init.log')),
+                h('pre', { key: 'pre', className: 'ce-command-log' }, boot.log),
+              ]))
+            }
+          }
           if (provider.enabled && presentation.showSkillsLoaded === true) {
             body.push(h('p', { key: 'skillsState', className: 'ce-card-detail' }, t('skills.loaded', { count: provider.skills.length })))
           }
@@ -651,7 +772,7 @@ window.__ModuleLoader__.load({
                 className: 'ce-button',
                 disabled: locked,
                 onClick: () => { void retry(provider) },
-              }, busy ? t('action.saving') : t('action.retry')),
+              }, busy ? t('action.saving') : retryLabel),
             ]))
           }
           return h('section', {
