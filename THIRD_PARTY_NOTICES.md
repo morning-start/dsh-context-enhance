@@ -33,6 +33,19 @@ texts are kept beside the vendored material.
 - The Sidegraph Python package and its `graphify` engine are installed by the
   user (or fetched by `uvx` on first launch), not bundled.
 
+## Serena
+
+- Project: <https://github.com/oraios/serena>
+- Pinned upstream version: 2.1.0
+- License: Serena application GPL-3.0-or-later; SolidLSP component MIT
+  (see the upstream `LICENSE` and `LICENSES/` directory)
+- What is used here: the MCP launch command documented in the upstream
+  `docs/02-usage/020_running.md` and `docs/02-usage/030_clients.md`; the skill
+  at `providers/serena/skills/serena/SKILL.md` is original text written for
+  this plugin. No upstream program code or manual text is redistributed.
+- The `serena-agent` Python package and its language servers are installed or
+  fetched by `uvx` on the user's machine, not bundled.
+
 ## Notes
 
 - "DeepSeek Harness", "DSH", "MCP" and other names are the property of their

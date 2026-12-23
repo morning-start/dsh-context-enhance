@@ -56,6 +56,8 @@ providers/
 - 技能正文里的 `{{tool:<MCP 原始工具名>}}` 在注册时替换成
   `mcp__<实际 serverName>__<原始工具名>`。例如：
   `Call \`{{tool:codegraph_explore}}\`` → `Call \`mcp__codegraph__codegraph_explore\``。
+- 技能正文里的 `{{server}}` 也会替换为本次实际使用的 serverName；适合写
+  `mcp__{{server}}__<tool>` 这类通用前缀说明。
 - 每个技能注册为 `source: "bundled"`、`provider: "context-enhance"`、模型与用户都可调用，
   `resourceBase` 指向其技能目录（模型会被告知相对路径以该目录为基准解析）。
 

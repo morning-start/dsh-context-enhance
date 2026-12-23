@@ -19,7 +19,9 @@ export function providerToolName(serverName, rawToolName) {
  * @param {string} serverName The MCP server key this activation uses.
  */
 export function buildSkillRegistration(provider, skill, serverName) {
-  let content = skill.content.replace(TOOL_PLACEHOLDER, (_match, tool) => providerToolName(serverName, tool))
+  let content = skill.content
+    .replaceAll('{{server}}', serverName)
+    .replace(TOOL_PLACEHOLDER, (_match, tool) => providerToolName(serverName, tool))
   if (provider.skillNote !== '') {
     const note = provider.skillNote.replaceAll('{{server}}', serverName)
     content = `${note}\n\n${content}`

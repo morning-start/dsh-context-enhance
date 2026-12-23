@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "上下文增强",
-    "description": "在「设置 → 上下文增强」按需开启 CodeGraph、Sidegraph 等上下文增强项目：勾选后同时启用该项目的 MCP 工具与技能，关闭即卸载。"
+    "description": "在「设置 → 上下文增强」按需开启 CodeGraph、Sidegraph、Serena 等上下文增强项目：勾选后同时启用该项目的 MCP 工具与技能，关闭即卸载。"
   }
 }

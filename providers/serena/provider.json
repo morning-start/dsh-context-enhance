@@ -1,0 +1,41 @@
+{
+  "id": "serena",
+  "name": "Serena",
+  "description": {
+    "en": "Semantic code retrieval, editing and refactoring MCP tools plus a short usage skill: symbol-level navigation, references and edits through language servers.",
+    "zh": "语义代码检索、编辑与重构：基于语言服务器的符号级导航、引用查找、重命名与编辑 MCP 工具，并附使用技能。"
+  },
+  "homepage": "https://github.com/oraios/serena",
+  "upstreamVersion": "2.1.0",
+  "serverName": "serena",
+  "needsRoot": true,
+  "requirements": {
+    "en": "Requires uv/uvx. The pinned serena-agent==2.1.0 package and Python 3.13 may be downloaded on first use; some languages need their own runtime or language server. Set the repository directory below; one hub registration serves one repository in Serena's single-project ide context.",
+    "zh": "需要 uv/uvx；首次启动会拉取固定版本 serena-agent==2.1.0 与 Python 3.13，部分语言还需要对应的运行时或语言服务器。请在下方填写仓库目录；Serena 使用 ide 单项目上下文，一次注册只服务一个仓库。"
+  },
+  "mcp": {
+    "transport": "stdio",
+    "command": "uvx",
+    "args": [
+      "--from",
+      "serena-agent==2.1.0",
+      "--python",
+      "3.13",
+      "serena",
+      "start-mcp-server",
+      "--context=ide",
+      "--agent-interface",
+      "tools",
+      "--project-from-cwd",
+      "--enable-web-dashboard",
+      "false",
+      "--open-web-dashboard",
+      "false"
+    ],
+    "startupTimeoutMs": 300000,
+    "toolLoading": "eager"
+  },
+  "skills": {
+    "dir": "skills"
+  }
+}

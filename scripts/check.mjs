@@ -22,7 +22,7 @@ for (const provider of catalog.providers) {
   for (const skill of provider.skills) {
     try {
       const built = buildSkillRegistration(provider, skill, 'fallback-name')
-      if (/\{\{tool:[^}]+\}\}/.test(built.content)) fail(`skill ${skill.name} has an unresolved {{tool:…}} placeholder`)
+      if (/\{\{tool:[^}]+\}\}|\{\{server\}\}/.test(built.content)) fail(`skill ${skill.name} has an unresolved {{tool:…}} or {{server}} placeholder`)
       if (built.content.trim() === '') fail(`skill ${skill.name} has empty content`)
     } catch (error) {
       fail(`skill ${skill.name} failed to build: ${error.message}`)

@@ -9,13 +9,15 @@ import { buildSkillRegistration } from '../src/host/skills.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
-test('shipped catalog loads CodeGraph and Sidegraph with their skills', () => {
+test('shipped catalog loads CodeGraph, Serena and Sidegraph with their skills', () => {
   const { providers, problems } = loadCatalog(root)
   assert.deepEqual(problems, [])
   const codegraph = providers.find(provider => provider.id === 'codegraph')
   const sidegraph = providers.find(provider => provider.id === 'sidegraph')
+  const serena = providers.find(provider => provider.id === 'serena')
   assert.ok(codegraph)
   assert.ok(sidegraph)
+  assert.ok(serena)
   assert.equal(codegraph.serverName, 'codegraph')
   assert.deepEqual(codegraph.skills.map(skill => skill.name), ['codegraph-explore'])
   assert.equal(sidegraph.skills.length, 14)
@@ -23,6 +25,15 @@ test('shipped catalog loads CodeGraph and Sidegraph with their skills', () => {
   assert.equal(sidegraph.needsRoot, true)
   assert.equal(sidegraph.mcp.command, 'uvx')
   assert.ok(sidegraph.mcp.args.includes('sidegraph==0.41.0'))
+
+  assert.equal(serena.serverName, 'serena')
+  assert.equal(serena.needsRoot, true)
+  assert.deepEqual(serena.skills.map(skill => skill.name), ['serena'])
+  assert.equal(serena.mcp.command, 'uvx')
+  assert.ok(serena.mcp.args.includes('serena-agent==2.1.0'))
+  assert.ok(serena.mcp.args.includes('--project-from-cwd'))
+  assert.ok(serena.mcp.args.includes('--agent-interface'))
+  assert.ok(serena.mcp.args.includes('tools'))
 })
 
 test('tool placeholders and the sidegraph runtime note are resolved against the actual server name', () => {
@@ -40,6 +51,13 @@ test('tool placeholders and the sidegraph runtime note are resolved against the 
   assert.match(adapted.content, /mcp__sg-test__get_task_context/)
   assert.match(adapted.content, /sidegraph-<name>/)
   assert.ok(adapted.content.endsWith(skill.content.trimEnd()))
+
+  const serena = providers.find(provider => provider.id === 'serena')
+  const serenaSkill = buildSkillRegistration(serena, serena.skills[0], 'serena-fallback')
+  assert.match(serenaSkill.content, /mcp__serena-fallback__initial_instructions/)
+  assert.match(serenaSkill.content, /mcp__serena-fallback__<tool>/)
+  assert.match(serenaSkill.content, /mcp__serena-fallback__get_symbols_overview/)
+  assert.doesNotMatch(serenaSkill.content, /\{\{server\}\}/)
 })
 
 test('a broken provider is reported and skipped without dropping the good one', () => {

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Context enhance",
-    "description": "Choose which context projects (CodeGraph, Sidegraph, and more) are active from Settings > Context enhance; each switch turns that project's MCP server and skills on or off together."
+    "description": "Choose which context projects (CodeGraph, Sidegraph, Serena, and more) are active from Settings > Context enhance; each switch turns that project's MCP server and skills on or off together."
   }
 }
