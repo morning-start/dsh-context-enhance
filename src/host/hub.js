@@ -222,7 +222,12 @@ export function createHub({
     return hasServerTools(toolNames(), serverName)
   }
 
-  async function startGlobalProvider(provider) {
+  /**
+   * Register a global provider's skills and choose its MCP name, but do NOT
+   * start the MCP server: a global instance starts lazily on the first session
+   * turn that needs the provider.
+   */
+  function planGlobalProvider(provider) {
     const rec = {
       id: provider.id,
       serverName: provider.serverName,
@@ -231,28 +236,26 @@ export function createHub({
       skillDisposers: [],
       error: null,
       warnings: [],
+      users: new Set(),
+      idleTimer: null,
     }
     globalRegistrations.set(provider.id, rec)
 
     try {
       if (isReusableExternal(provider.serverName)) {
-        // Reuse what is already serving the wanted name.
+        // Already served by another MCP row/process: reuse it when a turn needs it.
         rec.source = 'external'
         rec.serverName = provider.serverName
       } else {
         let list = []
         try { list = ctx.mcpManager.list() } catch (error) { warn(`[context-enhance] could not list MCP servers: ${messageOf(error)}`) }
-        const byName = new Map(list.map(entry => [entry.name, entry]))
-        const taken = new Set(byName.keys())
-        let name = provider.serverName
+        const taken = new Set(list.map(entry => entry.name))
         if (taken.has(provider.serverName)) {
           // The preferred name is occupied by something we cannot reuse (for
           // example a disabled configured row or a retained record). Leave it
           // alone and register under a free neighbour instead.
-          name = fallbackServerName(provider.serverName, taken)
+          rec.serverName = fallbackServerName(provider.serverName, taken)
         }
-        rec.serverName = name
-        rec.mcpDisposer = ctx.mcpManager.register(name, buildEntry(provider, undefined))
       }
     } catch (error) {
       rec.error = `MCP 注册失败：${messageOf(error)}`
@@ -269,13 +272,59 @@ export function createHub({
     return rec
   }
 
+  function scheduleGlobalIdle(rec) {
+    if (rec.users.size > 0 || rec.source === 'external' || rec.mcpDisposer === undefined) return
+    if (rec.idleTimer !== null && rec.idleTimer !== undefined) return
+    rec.idleTimer = setTimeout(() => {
+      rec.idleTimer = null
+      if (rec.users.size === 0 && !closed && rec.mcpDisposer !== undefined) void stopGlobalInstance(rec)
+    }, idleTtlMs)
+    if (typeof rec.idleTimer.unref === 'function') rec.idleTimer.unref()
+  }
+
+  async function stopGlobalInstance(rec) {
+    if (rec.idleTimer !== null && rec.idleTimer !== undefined) {
+      clearTimeout(rec.idleTimer)
+      rec.idleTimer = null
+    }
+    if (rec.mcpDisposer !== undefined) {
+      const dispose = rec.mcpDisposer
+      rec.mcpDisposer = undefined
+      try { await dispose() } catch (error) { warn(`[context-enhance] MCP unmount failed for ${rec.id}: ${messageOf(error)}`) }
+    }
+  }
+
+  /** First use: start the single global instance (or reuse the external one) and count this session. */
+  function ensureGlobalInstance(provider, agent) {
+    let rec = globalRegistrations.get(provider.id)
+    if (rec === undefined) rec = planGlobalProvider(provider)
+    if (agent !== undefined) rec.users.add(agent)
+    if (rec.idleTimer !== null && rec.idleTimer !== undefined) {
+      clearTimeout(rec.idleTimer)
+      rec.idleTimer = null
+    }
+    if (rec.source === 'external' && !isReusableExternal(rec.serverName)) {
+      // The external server vanished while idle: fall back to our own instance.
+      rec.source = 'hub'
+      rec.serverName = provider.serverName
+      rec.mcpDisposer = undefined
+    }
+    if (rec.error === null && rec.source !== 'external' && rec.mcpDisposer === undefined) {
+      try {
+        rec.mcpDisposer = ctx.mcpManager.register(rec.serverName, buildEntry(provider, undefined))
+      } catch (error) {
+        rec.error = `MCP 注册失败：${messageOf(error)}`
+      }
+    }
+    return rec
+  }
+
   async function stopGlobalProvider(id) {
     const rec = globalRegistrations.get(id)
     if (rec === undefined) return
     globalRegistrations.delete(id)
-    if (rec.mcpDisposer !== undefined) {
-      try { await rec.mcpDisposer() } catch (error) { warn(`[context-enhance] MCP unmount failed for ${id}: ${messageOf(error)}`) }
-    }
+    await stopGlobalInstance(rec)
+    rec.users.clear()
     for (const dispose of rec.skillDisposers.reverse()) {
       try { await dispose() } catch (error) { warn(`[context-enhance] skill unmount failed for ${id}: ${messageOf(error)}`) }
     }
@@ -291,12 +340,12 @@ export function createHub({
         continue
       }
       if (rec === undefined) {
-        await startGlobalProvider(provider)
+        planGlobalProvider(provider)
         continue
       }
       if (rec.source === 'external' && !isReusableExternal(rec.serverName)) {
         await stopGlobalProvider(provider.id)
-        await startGlobalProvider(provider)
+        planGlobalProvider(provider)
       }
     }
   }
@@ -543,7 +592,19 @@ export function createHub({
 
   function handleAgentCreated(agent) {
     if (closed || agent === undefined || agent === null) return
+    // Create state only. Processes are lazy: they start on agent/inbox/claimed
+    // or the fallback agent/pre-step when this session actually takes a turn.
+    agentStateOf(agent)
+    refreshRestrictions()
+  }
+
+  /** The session is about to run a model step: start/reuse what its enabled providers need. */
+  function activateAgent(agent) {
+    if (closed || agent === undefined || agent === null) return
     const state = agentStateOf(agent)
+    for (const provider of globalProviders()) {
+      if (enabledOf(provider.id)) ensureGlobalInstance(provider, agent)
+    }
     for (const provider of projectProviders()) {
       if (enabledOf(provider.id)) assignAgentProvider(state, provider)
     }
@@ -551,6 +612,9 @@ export function createHub({
   }
 
   function handleAgentDisposed(agent) {
+    for (const rec of globalRegistrations.values()) {
+      if (rec.users.delete(agent)) scheduleGlobalIdle(rec)
+    }
     const state = agents.get(agent)
     if (state === undefined) return
     agents.delete(agent)
@@ -585,7 +649,8 @@ export function createHub({
   }
 
   async function reconcileProjectOnce() {
-    // Bind any live agents we did not hear about through events.
+    // Track every live agent, but do not bind project providers here: binding
+    // (and starting a process) is lazy and happens on the session's turn.
     syncAgentsFromService()
     for (const provider of projectProviders()) {
       if (closed) return
@@ -594,11 +659,6 @@ export function createHub({
         let hasAssignment = false
         for (const state of agents.values()) if (state.assignments.has(provider.id)) { hasAssignment = true; break }
         if (hasInstances || hasAssignment) await stopProjectProvider(provider.id)
-        continue
-      }
-      for (const state of [...agents.values()]) {
-        if (closed) return
-        assignAgentProvider(state, provider)
       }
     }
     refreshRestrictions()
@@ -645,13 +705,19 @@ export function createHub({
     const view = providerBase(provider)
     const rec = globalRegistrations.get(provider.id)
     view.serverName = rec?.serverName ?? provider.serverName
-    view.mcpSource = rec?.source ?? null
+    view.mcpSource = rec === undefined ? null : (rec.source === 'external' ? 'external' : (rec.mcpDisposer !== undefined ? 'hub' : null))
     if (!view.enabled) return view
-    if (rec === undefined) { view.phase = 'starting'; return view }
+    if (rec === undefined) { view.phase = 'waiting'; return view }
     view.warnings = [...rec.warnings]
     if (rec.error !== null) {
       view.phase = 'error'
       view.message = rec.error
+      return view
+    }
+    if (rec.source !== 'external' && rec.mcpDisposer === undefined) {
+      // Enabled and ready to start, but no session has used it yet (or the idle
+      // grace period ended). Nothing is running for this provider right now.
+      view.phase = 'waiting'
       return view
     }
     const entry = byName.get(rec.serverName)
@@ -660,7 +726,7 @@ export function createHub({
       // the only status source we have for it.
       const prefix = `mcp__${rec.serverName}__`
       const count = tools.filter(name => name.startsWith(prefix)).length
-      if (count > 0) { view.phase = 'ready'; view.toolCount = count } else view.phase = 'starting'
+      if (count > 0) { view.phase = 'ready'; view.toolCount = count } else view.phase = 'reconnecting'
       return view
     }
     const summary = summarizeStatus(entry?.status)
@@ -772,7 +838,11 @@ export function createHub({
     const provider = requireProvider(id)
     if (!enabledOf(id)) throw new HubError('NOT_ENABLED', '该 provider 尚未开启', 400)
     if (provider.scope === 'project') {
+      const usingAgents = [...agents.values()].filter(state => state.assignments.has(id)).map(state => state.agent)
       await stopProjectProvider(id)
+      for (const agent of usingAgents) {
+        try { activateAgent(agent) } catch (error) { warn(`[context-enhance] retry rebind failed: ${messageOf(error)}`) }
+      }
       await reconcile()
       return state()
     }
@@ -783,8 +853,12 @@ export function createHub({
       }
       return state()
     }
+    const users = rec === undefined ? [] : [...rec.users]
     await stopGlobalProvider(id)
     await reconcile()
+    for (const agent of users) {
+      try { activateAgent(agent) } catch (error) { warn(`[context-enhance] retry rebind failed: ${messageOf(error)}`) }
+    }
     return state()
   }
 
@@ -811,16 +885,12 @@ export function createHub({
     ctx.on('agent/disposed', ({ agent }) => {
       try { handleAgentDisposed(agent) } catch (error) { warn(`[context-enhance] agent/disposed handler failed: ${messageOf(error)}`) }
     })
+    ctx.on('agent/inbox/claimed', ({ agent }) => {
+      try { activateAgent(agent) } catch (error) { warn(`[context-enhance] agent/inbox/claimed handler failed: ${messageOf(error)}`) }
+    })
     ctx.on('agent/pre-step', async (payload, next) => {
       try {
-        if (!closed && payload && payload.agent) {
-          const state = agentStateOf(payload.agent)
-          for (const provider of projectProviders()) {
-            if (enabledOf(provider.id)) assignAgentProvider(state, provider)
-            else unbindAssignment(state, provider.id)
-          }
-          refreshRestrictions()
-        }
+        if (!closed && payload && payload.agent) activateAgent(payload.agent)
       } catch (error) {
         warn(`[context-enhance] pre-step binding failed: ${messageOf(error)}`)
       }

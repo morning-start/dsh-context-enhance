@@ -9,19 +9,24 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
 
 | 标签 | 含义 | 内置示例 |
 |---|---|---|
-| **全局**（`scope: "global"`） | 打开开关就启动**一个** MCP 进程；它的工具和技能对所有会话可用。适合一个进程就能服务任意仓库的工具（例如接受 `projectPath` 的 CodeGraph）。 | CodeGraph |
-| **项目级**（`scope: "project"`） | 打开开关**不启动任何进程**；会话使用某个项目根目录时才启动，**每个项目根目录一个 MCP 进程**；同一项目的多个会话共享它，不同项目各有独立实例且互相看不到对方的工具与技能。 | Sidegraph、Serena |
+| **全局**（`scope: "global"`） | 全局只保留**一个** MCP 实例。**打开开关不启动进程**；启用后，当某个会话首次发起模型回合时才懒启动，所有会话共享；空闲 5 分钟后回收。适合一个进程就能服务任意仓库的工具（例如接受 `projectPath` 的 CodeGraph）。 | CodeGraph |
+| **项目级**（`scope: "project"`） | 打开开关**不启动任何进程**；会话首次发起模型回合时按项目根启动，**每个项目根目录一个 MCP 进程**；同一项目的多个会话共享它，不同项目各有独立实例且互相看不到对方的工具与技能。 | Sidegraph、Serena |
 
 - 设置页：**设置 → 上下文增强**（Settings → Context enhance）
 - 配置持久化：当前 profile 的 Cordis patch（`enabled`）
-- 项目级实例空闲 5 分钟后自动回收；Provider 关闭或插件卸载时立即全部停止
+- 全局与项目级实例在最后一个使用者释放后空闲 5 分钟自动回收；Provider 关闭或插件卸载时立即全部停止
 
 ## 功能
 
 - **按 Provider 开关**：每张卡片一个开关，同时管理该项目的 MCP 服务与技能组。
 - **全局 / 项目级**：卡片标题旁的徽标标注范围；项目级不需要在设置页填目录。
-- **项目级按会话工作目录自动启动**：监听 DSH 的 `agent/created` / `agent/disposed`，读取会话
-  工作目录并解析项目根；首次有会话使用时启动实例，同项目会话复用同一实例（引用计数）。
+- **懒加载**：打开开关只写配置并注册零成本的技能清单（全局技能 / 会话作用域技能），**不启动
+  MCP 进程**。仅打开/恢复一个会话也不会启动；在会话首次发起模型回合
+  （`agent/inbox/claimed`，`agent/pre-step` 兜底）时才按需启动，并在会话释放后空闲回收。
+- **全局只保留一个**：任意会话的首次回合启动唯一全局实例，所有会话共享；按使用它的会话计数，
+  最后一个使用者释放后 5 分钟停止（下次使用再启动）。技能保持注册到全局层，开销可忽略。
+- **项目级按会话工作目录启动**：监听 `agent/created` / `agent/disposed`、`agent/inbox/claimed`，
+  读取会话工作目录并解析项目根；首个模型回合才启动实例，同项目会话复用（引用计数）。
 - **同一项目根只启动一个**：投影键是规范化 + 解析后的项目根（Windows 忽略大小写），并发的
   子代理、同项目的多个会话共享同一个 MCP 进程与连接。
 - **会话级隔离**：目标会话只看到自己项目的 MCP 工具（`mcp__<实例名>__*`）与技能；其它项目的
@@ -66,17 +71,22 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
 ## 使用
 
 1. 安装插件（见下文「安装与开发」），打开 **设置 → 上下文增强**。
-2. 打开开关：
-   - **CodeGraph（全局）**：开关一开立即注册其 MCP 服务与技能（或复用已有同名 MCP）。
-   - **Serena / Sidegraph（项目级）**：开关一开状态为「已开启 · 等待会话工作目录」，不启动进程。
-     当某个会话在项目里工作时自动启动该项目的一个 MCP 进程；状态变为
+2. 打开开关（**都不会立即启动进程**，只写入启用状态并准备技能）：
+   - **CodeGraph（全局）**：状态为「已开启 · 会话使用时启动」。任意会话第一次发起模型回合时
+     启动唯一全局实例（或复用已有同名 MCP）；此后所有会话共享。状态变为
+     「MCP 已连接 · N 个工具」。
+   - **Serena / Sidegraph（项目级）**：状态为「已开启 · 按会话项目根启动」。当某个会话发起
+     模型回合时，按它的项目根启动一个 MCP 进程；状态变为
      「MCP 已连接 · N 个项目 · M 个工具」。
+   - 仅打开/恢复会话、仅切换开关都不会启动；首个回合才启动。MCP 握手是异步的：技能在启动时
+     同步注册，MCP 工具在连接完成后进入工具列表（通常下一次模型步骤 / 下一回合可见）。
 3. **项目根如何确定**：从会话工作目录向上找——Serena 找最近的 `.serena/project.yml` 或 `.git`，
    Sidegraph 找最近的 `.git`；找不到就用会话工作目录本身。因此 `repo/` 与 `repo/pkg/` 的会话
    解析到同一个项目根，共享同一个实例。
 4. **多个会话**：同一项目根的两个会话共享一个进程与连接；不同项目根各自一个进程，并且会话只
    能看见自己项目的工具与 14 / 1 个技能。子代理同样按 cwd 复用。
-5. **会话关闭**：最后一个使用该项目的会话释放后，实例保持 5 分钟热态供重开复用，随后自动卸载。
+5. **会话关闭**：最后一个使用该项目的会话释放后，实例保持 5 分钟热态供重开复用，随后自动卸载；
+   下次使用再懒启动。全局实例同理（按使用它的会话计数）。
 6. **切换目录**：会话中途切换工作目录后，下一次 `agent/pre-step` 会按新项目根重新绑定。
 7. **关闭开关**：该 Provider 的实例、技能、工具过滤立即撤销（会话内的旧技能文本随历史保留，
    直到下一轮或压缩）。若 MCP 报错，修正后点「重试连接」，项目级会为所有在线会话重建实例。
@@ -125,12 +135,17 @@ test/                          node --test 单元测试
 - **配置**：`Config = Schema.object({ enabled: dict(boolean) })`，`.volatile()` 由 `dsh-settings`
   投影；设置页通过 Host 的 `ctx.settings.update('dsh-context-enhance', …)` 写入。旧版的
   `roots` 字段已不再使用（配置里残留也不会报错）。
-- **全局 Provider**：`ctx.mcpManager.register(name, entry)` 启动一个实例，技能用
-  `ctx.skills.register()` 注册到全局层；同名外部 MCP（包括独立的 `@deepseek-ai/dsh-mcp-client`
-  行，按已注册的 `mcp__<name>__*` 工具判断）会被复用，禁用行时用 `<name>-enhance` 备用名。
+- **全局 Provider**：`planGlobalProvider()` 在启用时确定名字并把技能用 `ctx.skills.register()`
+  注册到全局层，但**不启动 MCP**；`ensureGlobalInstance()` 在会话首次回合（`agent/inbox/claimed`
+  或 `agent/pre-step`）调用 `ctx.mcpManager.register(name, entry)` 启动唯一实例，并记录使用者。
+  同名外部 MCP（包括独立的 `@deepseek-ai/dsh-mcp-client` 行，按已注册的 `mcp__<name>__*` 工具
+  判断）会被复用，禁用行时用 `<name>-enhance` 备用名。`rec.users` 为空的全局实例 5 分钟后停止
+  （技能保留）；下次使用再启动。
 - **项目级 Provider**：
-  - 会话生命周期：监听 `agent/created`、`agent/disposed`，并在插件启动时扫描 `ctx.agents.list()`；
-    每次 `agent/pre-step` 重新检查项目根，支持会话中途切换目录。
+  - 会话生命周期：`agent/created` 只登记 Agent，不绑定/不启动；`agent/inbox/claimed`（回合开始）
+    和 `agent/pre-step` 调用 `activateAgent()` 绑定启用中的 Provider 并启动实例；`agent/disposed`
+    释放；并在插件启动时扫描 `ctx.agents.list()` 登记已有会话（不启动）。切换目录在下一次
+    `agent/pre-step` 重新绑定。
   - 项目根：`realpath` 规范化后向上查找 provider 的 `projectRoot` 标记，Windows 下池键忽略大小写。
   - 实例名：`<provider.serverName>-<sha256(providerId \0 key) 前 12 位>`，保证不同项目/Provider
     的 `mcp__<serverName>__*` 工具名不冲突；技能里的 `{{server}}` / `{{tool:…}}` 替换为该实例名。
@@ -144,9 +159,10 @@ test/                          node --test 单元测试
       `mcpManager.watch` 状态变化或绑定变化时重建 deny 列表并重新应用。
     - 同一项目根的多个会话各自有技能注册，但共享同一个 MCP 实例与连接。
   - 引用计数：`instance.users` 是使用该实例的 live agent 集合；最后一个释放后 5 分钟
-    （`DEFAULT_IDLE_TTL_MS`）卸载；开关关闭/插件卸载立即清理所有定时器并卸载。
+    （`DEFAULT_IDLE_TTL_MS`）卸载；开关关闭/插件卸载立即清理所有定时器并卸载。重新开启开关后
+    状态回到「等待使用」，已有会话也要等到下一次模型回合才重新启动实例。
 - **设置页 API**：`/api/context-enhance/state`（GET）、`/toggle`、`/retry`（POST JSON，同源 +
-  已登录会话）。状态每 1.5 秒轮询一次，仅在存在开始/重连/等待工作目录的 Provider 时运行。
+  已登录会话）。状态每 1.5 秒轮询一次，仅在存在开始/重连/等待使用的 Provider 时运行。
 
 ## 已知边界
 
@@ -157,7 +173,7 @@ test/                          node --test 单元测试
   其说明本来就是全局的。
 - **项目根识别**：Serena 按 `.serena/project.yml` 或 `.git` 向上找；Sidegraph 按 `.git` 向上找；
   都没有时回退到会话 cwd。非 git 的多项目目录不会自动合并，除非加 `.serena/project.yml`。
-- **项目级实例数**：每个打开过的项目根会有一个实例（空闲 5 分钟后回收）；同时打开很多不同项目
+- **项目级实例数**：每个被会话实际使用（发起过模型回合）的项目根会有一个实例（空闲 5 分钟后回收）；同时使用很多不同项目
   会话时，`uvx`、Serena 语言服务器等资源会线性增长。这是按项目隔离的代价。
 - **Serena 的语言服务器按需启动**：首次符号操作可能较慢；对应语言的运行时或语言服务器
   缺失时 Serena 工具会报错，本插件只启动 MCP 服务，不预装语言服务器。
@@ -206,26 +222,31 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 
 - 插件激活成功、无激活警告；设置页 3 张卡片的范围徽标正确显示：CodeGraph「全局」，
   Serena 与 Sidegraph「项目级」；卡片上没有仓库目录输入框。
-- 开启 3 个 Provider 后：CodeGraph 全局 `MCP 已连接 · 1 个工具`；Serena 与 Sidegraph 都是
-  `MCP 已连接 · 1 个项目 · 22 / 27 个工具`。项目级实例的 serverName 是带哈希的唯一名
-  （如 `serena-63e2e33654a9`、`sidegraph-de1cc63a7fe8`），技能里的工具名随之替换。
-- 用网关在沙盒工作区根目录和子项目 `projB`（带自己的 `.git`）各创建了 live 会话，得到 3 个
-  在线会话、2 个项目根：
-  - 每个项目级 Provider 只有 **2 个实例**；同项目的两个会话在实例上 `agents: 2`，另一个
-    项目 `agents: 1`——同项目复用、不同项目分开。
-  - 宿主侧诊断：`workspace` 的两个会话可见 `mcp__serena-63e2…__*` + `mcp__sidegraph-de1c…__*`
-    共 49 个工具、15 个技能；`projB` 的会话可见 `mcp__serena-d2c9…__*` +
-    `mcp__sidegraph-c9bc…__*` 共 49 个工具、15 个技能——看不到对方的工具或技能。
-  - 关闭 Serena / Sidegraph 开关后：实例清空，3 个会话的 Provider 工具数与技能数都变为 0；
-    CodeGraph 全局开关打开时，3 个会话都看到它的 1 个工具与 `codegraph-explore`，关闭后消失。
-- 设置写入 profile 的 `cordis.patch.yml`（仅 `enabled`）；重启后状态按配置恢复。
-- 本地：`npm test` 22/22；`node scripts/check.mjs` 通过；`dsh_project_check` 12/12；
+- **懒加载（全局 + 项目级）**：在已有 live 会话的情况下打开 3 个 Provider 开关，等待后状态仍为
+  `waiting`（`mcpSource: null`），项目级实例列表为空——只打开开关、只打开/恢复会话不会启动
+  任何 MCP 进程。设置页分别显示「已开启 · 会话使用时启动」「已开启 · 按会话项目根启动」。
+- **用的时候再开**：用网关在沙盒工作区创建会话并发送一条 prompt（会话首次模型回合）后：
+  CodeGraph 启动唯一全局实例并变为 `ready · 1 个工具`；Serena / Sidegraph 各为工作区根启动
+  一个实例并在握手完成后变为 `ready · 22 / 27 个工具`。
+- **复用与多项目**：再为同一工作区根发一条 prompt 会话，并为子项目 `projB`（带自己的 `.git`）
+  发一条 prompt 会话。结果每个项目级 Provider 恰好 2 个实例：`workspace` 实例
+  `agents: 2`（`serena-63e2e33654a9` / `sidegraph-de1cc63a7fe8`），`projB` 实例
+  `agents: 1`（`serena-d2c98104863e` / `sidegraph-c9bc816c7dc4`）；聚合工具数为
+  Serena 44（22 × 2）、Sidegraph 54（27 × 2）；CodeGraph 始终只有 1 个实例、1 个工具。
+- **再次关闭/开启**：在会话仍在线时关闭再打开开关，状态回到 `waiting` 且不启动进程，
+  需要下一次模型回合才重新懒启动。
+- **会话级隔离**：使用同一套绑定逻辑，本轮之前已用宿主诊断验证——`workspace` 会话只看到
+  `mcp__serena-63e2…__*` + `mcp__sidegraph-de1c…__*`（49 个工具、15 个技能），`projB` 会话
+  只看到 `mcp__serena-d2c9…__*` + `mcp__sidegraph-c9bc…__*`（49 个工具、15 个技能）；关闭
+  Provider 后这些工具与技能计数归 0。本次懒加载改造未改这层逻辑（单元测试覆盖）。
+- 本地：`npm test` **23/23**；`node scripts/check.mjs` 通过；`dsh_project_check` 12/12；
   `dsh_plugin_check` 0 fail、2 个预期 warn。
 
-尚未验证（如实说明）：英文界面与深色主题下的观感、模型在真实对话中实际调用这些 MCP 工具 /
-加载技能（验证到宿主告诉模型的可见工具与技能目录）、Serena 符号操作实际调用的语言服务器、
-真实等待 5 分钟的空闲回收（单元测试用缩短的 TTL 验证了同样路径）、真实桌面 profile 里对已有
-CodeGraph 独立行的复用（只有单元测试）、npm 发布后的安装。
+尚未验证（如实说明）：英文界面与深色主题下的观感、模型在真实对话中实际调用的结果、首个模型
+请求是否已包含刚启动的 MCP 工具（工具捕获在连接完成前发生，通常下一次模型步骤 / 下一回合
+才出现，技能是同步注册的）、Serena 符号操作实际调用的语言服务器、真实等待 5 分钟的空闲回收
+（单元测试用缩短的 TTL 验证了同样路径）、真实桌面 profile 里对已有 CodeGraph 独立行的复用
+（只有单元测试）、npm 发布后的安装。
 
 ## 许可
 

@@ -18,8 +18,8 @@ window.__ModuleLoader__.load({
     const EN = {
       'nav.title': 'Context enhance',
       'page.title': 'Context enhance',
-      'page.intro': 'Enable the context projects you want. Global providers start with their switch; project-level providers start per session workspace and share one MCP server per project. Each switch manages that project\'s MCP tools and skills together.',
-      'page.note': 'Switches take effect for new model turns. A project-level MCP server starts when a session works in its project root and is reused by every session in that project; it is reclaimed a few minutes after the last session closes.',
+      'page.intro': 'Enable the context projects you want. Flipping a switch does not start a process by itself: a global provider starts its single MCP instance when a session uses it, and a project-level provider starts per session project and shares that instance within the project. Each switch manages that project\'s MCP tools and skills together.',
+      'page.note': 'Switches take effect for new model turns. MCP servers start lazily on the first model turn of a session after enabling the provider: one shared instance for a global provider, one per project root for a project-level provider. Idle instances are reclaimed automatically.',
       'page.loading': 'Reading providers…',
       'badge.skills': '{count} skills',
       'badge.scope.global': 'Global',
@@ -38,9 +38,11 @@ window.__ModuleLoader__.load({
       'status.reconnecting': 'MCP reconnecting…',
       'status.failed': 'MCP connection failed: {message}',
       'status.error': 'Could not enable: {message}',
-      'status.waiting': 'Enabled · waiting for a session workspace',
+      'status.waiting.global': 'Enabled · starts when a session uses it',
+      'status.waiting.project': 'Enabled · starts for a session workspace',
       'status.readyProjects': 'MCP connected · {projects} project(s) · {count} tools',
-      'status.projectDetail': 'One MCP process per project root; sessions in the same project share it.',
+      'status.detail.global': 'One global MCP instance shared by all sessions; starts on the first model turn after enabling and is reclaimed when idle.',
+      'status.detail.project': 'One MCP process per project root; sessions in the same project share it. Instances start when a session takes a model turn.',
       'source.external': 'Reusing an MCP server already configured in this profile',
       'skills.loaded': '{count} skills registered',
       'error.load': 'Could not read provider state: {message}',
@@ -57,8 +59,8 @@ window.__ModuleLoader__.load({
     const ZH = {
       'nav.title': '上下文增强',
       'page.title': '上下文增强',
-      'page.intro': '按需开启上下文增强项目。全局 Provider 随开关启动；项目级 Provider 按会话的工作目录启动，同一项目共享一个 MCP 进程。每个开关同时管理该项目的 MCP 工具与技能。',
-      'page.note': '开关对新发起的模型请求生效。项目级 MCP 会在会话使用其项目根目录时启动，同一项目的多个会话共享同一进程；最后一个会话关闭几分钟后自动回收。',
+      'page.intro': '按需开启上下文增强项目。仅打开开关不会启动进程：全局 Provider 在会话使用时启动一个 MCP 实例；项目级 Provider 按会话的项目根启动，并在同项目的会话间共享该实例。每个开关同时管理该项目的 MCP 工具与技能。',
+      'page.note': '开关对新发起的模型回合生效。启用 Provider 后，MCP 服务在会话首次发起模型回合时按需启动：全局 Provider 共享一个实例，项目级 Provider 每个项目根一个实例。空闲后自动回收。',
       'page.loading': '正在读取 Provider…',
       'badge.skills': '{count} 个技能',
       'badge.scope.global': '全局',
@@ -77,9 +79,11 @@ window.__ModuleLoader__.load({
       'status.reconnecting': 'MCP 正在重连…',
       'status.failed': 'MCP 连接失败：{message}',
       'status.error': '开启失败：{message}',
-      'status.waiting': '已开启 · 等待会话工作目录',
+      'status.waiting.global': '已开启 · 会话使用时启动',
+      'status.waiting.project': '已开启 · 按会话项目根启动',
       'status.readyProjects': 'MCP 已连接 · {projects} 个项目 · {count} 个工具',
-      'status.projectDetail': '每个项目根目录一个 MCP 进程，同一项目的会话共享它。',
+      'status.detail.global': '全局只保留一个 MCP 实例，所有会话共享；开启后的首个模型回合才启动，空闲后自动回收。',
+      'status.detail.project': '每个项目根目录一个 MCP 进程，同一项目的会话共享它；会话发起模型回合时启动。',
       'source.external': '正在复用此配置中已有的同名 MCP 服务',
       'skills.loaded': '已载入 {count} 个技能',
       'error.load': '读取状态失败：{message}',
@@ -377,12 +381,17 @@ window.__ModuleLoader__.load({
         }
 
         function statusOf(provider) {
-          const projectDetail = provider.scope === 'project' ? t('status.projectDetail') : null
+          const isProject = provider.scope === 'project'
+          const projectDetail = isProject ? t('status.detail.project') : null
           switch (provider.phase) {
             case 'off':
               return { tone: 'off', text: t('status.off'), detail: t('status.offDetail') }
             case 'waiting':
-              return { tone: 'busy', text: t('status.waiting'), detail: projectDetail }
+              return {
+                tone: 'busy',
+                text: t(isProject ? 'status.waiting.project' : 'status.waiting.global'),
+                detail: t(isProject ? 'status.detail.project' : 'status.detail.global'),
+              }
             case 'starting':
               return { tone: 'busy', text: t('status.starting'), detail: projectDetail }
             case 'ready':

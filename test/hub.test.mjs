@@ -152,6 +152,7 @@ function createEnv({ serverList = [], externalTools = [], settingsAvailable = tr
     const [agent] = liveAgents.splice(index, 1)
     env.emit('agent/disposed', { agent })
   }
+  env.claim = agent => { env.emit('agent/inbox/claimed', { agent, turn: 1 }) }
   env.preStep = async agent => {
     for (const listener of listeners.get('agent/pre-step') ?? []) {
       await listener({ agent }, async () => ({}))
@@ -189,7 +190,7 @@ function samePath(a, b) {
 
 // ------------------------------------------------------------------ global
 
-test('enabling global codegraph registers its MCP server and global skills, and disabling removes both', async () => {
+test('enabling global codegraph is lazy: skills register, no MCP starts until a session takes a turn', async () => {
   const env = createEnv()
   env.hub.start()
   await env.hub.reconcile()
@@ -198,16 +199,26 @@ test('enabling global codegraph registers its MCP server and global skills, and 
   let view = state.providers.find(provider => provider.id === 'codegraph')
   assert.equal(view.scope, 'global')
   assert.equal(view.enabled, true)
-  assert.equal(view.phase, 'starting')
-
-  const server = env.registered.get('codegraph')
-  assert.ok(server)
-  assert.deepEqual(server.entry.args, ['serve', '--mcp'])
-  assert.equal('cwd' in server.entry, false)
+  assert.equal(view.phase, 'waiting')
+  assert.equal(view.mcpSource, null)
+  assert.equal(env.registered.size, 0, 'the switch alone must not spawn an MCP process')
   assert.equal(env.globalSkills.size, 1)
   const skill = env.globalSkills.get('codegraph-explore')
   assert.ok(skill)
   assert.match(skill.content, /mcp__codegraph__codegraph_explore/)
+
+  const agent = env.addAgent('a', '/tmp/unused')
+  assert.equal(env.registered.size, 0, 'creating an idle session must not spawn an MCP process')
+  assert.equal(env.hub.state().providers.find(provider => provider.id === 'codegraph').phase, 'waiting')
+
+  env.claim(agent)
+  assert.equal(env.registered.size, 1, 'the first claimed turn starts the single global instance')
+  view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+  assert.equal(view.phase, 'starting')
+  const server = env.registered.get('codegraph')
+  assert.ok(server)
+  assert.deepEqual(server.entry.args, ['serve', '--mcp'])
+  assert.equal('cwd' in server.entry, false)
 
   env.connect('codegraph', ['codegraph_explore'])
   view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
@@ -220,6 +231,37 @@ test('enabling global codegraph registers its MCP server and global skills, and 
   assert.equal(env.registered.size, 0)
   assert.equal(env.globalSkills.size, 0)
   await env.dispose()
+})
+
+test('the global instance is shared across sessions and stops after the idle TTL when its users are gone, restarting lazily on the next turn', async () => {
+  const env = createEnv({ idleTtlMs: 30 })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('codegraph', true)
+    const a = env.addAgent('a', '/tmp/a')
+    const b = env.addAgent('b', '/tmp/b')
+    env.claim(a)
+    env.claim(b)
+    assert.equal(env.registered.size, 1, 'one global process for every session')
+    env.connect('codegraph', ['codegraph_explore'])
+    await env.hub.reconcile()
+    assert.equal(env.hub.state().providers.find(provider => provider.id === 'codegraph').phase, 'ready')
+
+    env.disposeAgent('a')
+    assert.equal(env.registered.has('codegraph'), true, 'b still uses the global instance')
+    env.disposeAgent('b')
+    await env.waitUntil(() => env.registered.has('codegraph') === false)
+    const waiting = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+    assert.equal(waiting.phase, 'waiting')
+    assert.equal(env.globalSkills.size, 1, 'skills stay registered while the provider is enabled')
+
+    const c = env.addAgent('c', '/tmp/c')
+    env.claim(c)
+    assert.equal(env.registered.has('codegraph'), true, 'the next turn starts it again')
+  } finally {
+    await env.dispose()
+  }
 })
 
 test('an active external server with the wanted name is reused and never removed by the hub', async () => {
@@ -257,8 +299,11 @@ test('a disabled external row keeps its preferred name, so global codegraph uses
   const state = await env.hub.setEnabled('codegraph', true)
   const view = state.providers.find(provider => provider.id === 'codegraph')
   assert.equal(view.serverName, 'codegraph-enhance')
-  assert.equal(env.registered.has('codegraph-enhance'), true)
+  assert.equal(env.registered.size, 0, 'planning only: no process yet')
   assert.match(env.globalSkills.get('codegraph-explore').content, /mcp__codegraph-enhance__codegraph_explore/)
+  const agent = env.addAgent('a', '/tmp/a')
+  env.claim(agent)
+  assert.equal(env.registered.has('codegraph-enhance'), true)
   await env.dispose()
 })
 
@@ -266,6 +311,8 @@ test('a retained record for a removed server is not mistaken for a reusable exte
   const env = createEnv({ serverList: [{ name: 'codegraph', configured: false, status: { state: 'closed', result: { closeConfirmed: true } } }] })
   env.hub.start()
   await env.hub.setEnabled('codegraph', true)
+  const agent = env.addAgent('a', '/tmp/a')
+  env.claim(agent)
   assert.equal(env.registered.has('codegraph-enhance'), true)
   await env.dispose()
 })
@@ -302,6 +349,8 @@ test('sessions in one project root share a single MCP instance and its skills; d
 
     // A session in a subdirectory resolves to the project root and starts one instance.
     const a1 = env.addAgent('a1', subA)
+    assert.equal(env.registered.size, 0, 'creating a session alone must not start the project provider')
+    env.claim(a1)
     assert.equal(env.registered.size, 1)
     const [nameA, recA] = [...env.registered.entries()][0]
     assert.match(nameA, /^sidegraph-[0-9a-f]{12}$/)
@@ -321,6 +370,7 @@ test('sessions in one project root share a single MCP instance and its skills; d
 
     // A second session in the same project reuses the same instance.
     const a2 = env.addAgent('a2', rootA)
+    env.claim(a2)
     assert.equal(env.registered.size, 1)
     assert.ok(a2.artifacts.skills.has('sidegraph-record-decision'))
     view = env.hub.state().providers.find(provider => provider.id === 'sidegraph')
@@ -329,6 +379,7 @@ test('sessions in one project root share a single MCP instance and its skills; d
 
     // A session in another project gets its own instance.
     const b1 = env.addAgent('b1', rootB)
+    env.claim(b1)
     assert.equal(env.registered.size, 2)
     const nameB = [...env.registered.keys()].find(name => name !== nameA)
     assert.match(nameB, /^sidegraph-[0-9a-f]{12}$/)
@@ -366,6 +417,7 @@ test('serena resolves a .serena/project.yml marker without git and passes that p
     await env.hub.reconcile()
     await env.hub.setEnabled('serena', true)
     const agent = env.addAgent('s1', sub)
+    env.claim(agent)
     assert.equal(env.registered.size, 1)
     const [name, rec] = [...env.registered.entries()][0]
     assert.match(name, /^serena-[0-9a-f]{12}$/)
@@ -390,6 +442,8 @@ test('moving a session to another project root rebinds it on the next step', asy
 
     const a = env.addAgent('a', rootA)
     const b = env.addAgent('b', rootB)
+    env.claim(a)
+    env.claim(b)
     assert.equal(env.registered.size, 2)
     const nameA = [...env.registered.keys()].find(name => samePath(env.registered.get(name).entry.cwd, rootA))
     assert.ok(nameA, 'expected an instance for root A')
@@ -428,8 +482,10 @@ test('closing sessions releases the shared instance only after the last one, and
     env.hub.start()
     await env.hub.reconcile()
     await env.hub.setEnabled('sidegraph', true)
-    env.addAgent('a1', rootA)
-    env.addAgent('a2', rootA)
+    const a1 = env.addAgent('a1', rootA)
+    const a2 = env.addAgent('a2', rootA)
+    env.claim(a1)
+    env.claim(a2)
     assert.equal(env.registered.size, 1)
     const name = [...env.registered.keys()][0]
     env.connect(name, ['get_task_context'])
@@ -459,7 +515,9 @@ test('disabling a project provider stops every instance and removes agent skills
     await env.hub.reconcile()
     await env.hub.setEnabled('sidegraph', true)
     const a = env.addAgent('a', rootA)
+    env.claim(a)
     const b = env.addAgent('b', rootB)
+    env.claim(b)
     assert.equal(env.registered.size, 2)
     for (const name of env.registered.keys()) env.connect(name, ['get_task_context'])
     await env.hub.reconcile()
@@ -476,8 +534,13 @@ test('disabling a project provider stops every instance and removes agent skills
 
     state = await env.hub.setEnabled('sidegraph', true)
     view = state.providers.find(provider => provider.id === 'sidegraph')
+    assert.equal(env.registered.size, 0, 're-enabling is lazy until the next turn')
+    assert.equal(view.phase, 'waiting')
+    assert.equal(a.artifacts.skills.size, 0)
+    env.claim(a)
+    env.claim(b)
     assert.equal(env.registered.size, 2)
-    assert.equal(view.phase, 'starting')
+    assert.equal(env.hub.state().providers.find(provider => provider.id === 'sidegraph').phase, 'starting')
     assert.ok(a.artifacts.skills.has('sidegraph-explain-why'))
     assert.ok(b.artifacts.skills.has('sidegraph-explain-why'))
   } finally {
@@ -495,6 +558,7 @@ test('retry rebuilds project instances for live sessions; settings-unavailable a
     await env.hub.reconcile()
     await env.hub.setEnabled('sidegraph', true)
     const a = env.addAgent('a', rootA)
+    env.claim(a)
     const name = [...env.registered.keys()][0]
     env.servers.get(name).status = { state: 'failed', reason: 'gave-up', lastError: 'spawn failed' }
     await env.hub.reconcile()
@@ -521,11 +585,13 @@ test('global and project providers do not share registrations; project tools are
     env.hub.start()
     await env.hub.reconcile()
     await env.hub.setEnabled('codegraph', true)
-    env.connect('codegraph', ['codegraph_explore'])
     await env.hub.setEnabled('sidegraph', true)
 
     const a = env.addAgent('a', rootA)
+    env.claim(a)
+    env.connect('codegraph', ['codegraph_explore'])
     const nameSg = [...env.registered.keys()].find(name => name !== 'codegraph')
+    assert.ok(nameSg, 'the project provider should have started on the session turn')
     env.connect(nameSg, ['get_task_context'])
     await env.hub.reconcile()
 
@@ -538,6 +604,7 @@ test('global and project providers do not share registrations; project tools are
 
     // A session that never got an assignment (no cwd) must not see project tools.
     const orphan = env.addAgent('orphan', undefined)
+    env.claim(orphan)
     assert.equal(env.visibleTools(orphan).includes(`mcp__${nameSg}__get_task_context`), false)
     assert.ok(env.visibleTools(orphan).includes('mcp__codegraph__codegraph_explore'))
   } finally {
