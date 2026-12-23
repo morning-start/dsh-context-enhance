@@ -4,12 +4,12 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadCatalog } from '../src/host/catalog.js'
-import { createHub, ROW_ID } from '../src/host/hub.js'
-import { defaultScopeDefinitions } from '../src/host/scopes/index.js'
-import { createBootstrap } from '../src/host/bootstrap/index.js'
+import { loadCatalog } from '../src/catalog.js'
+import { createHub, ROW_ID } from '../src/hub.js'
+import { defaultScopeDefinitions } from '../src/scopes/index.js'
+import { createBootstrap } from '../src/bootstrap/index.js'
 
-const root = fileURLToPath(new URL('..', import.meta.url))
+const root = fileURLToPath(new URL('../../..', import.meta.url))
 const { providers } = loadCatalog(root)
 
 /**

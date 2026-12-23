@@ -19,6 +19,21 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 - 配置持久化：当前 profile 的 Cordis patch（`enabled`）
 - 全局与项目级实例在最后一个使用者释放后空闲 5 分钟自动回收；会话级实例随会话释放立即停止；Provider 关闭或插件卸载时立即全部停止
 
+## 仓库布局（pnpm workspace）
+
+本仓库是 pnpm workspace：根包是 DSH 插件 bundle，`packages/sdk` 是唯一的库包。
+
+- `packages/sdk` — `@morning-start/dsh-context-enhance-sdk`：宿主侧 Provider 运行时
+  （目录加载、Hub 与加载策略、自动初始化、DSH 工具管线、设置页 HTTP API）。根包通过
+  `workspace:^` 依赖它；源码为纯 ESM JS（无构建步骤），子路径导出见
+  [`packages/sdk/package.json`](packages/sdk/package.json)，单测在 `packages/sdk/test/`。
+- 根目录 — `@morning-start/dsh-context-enhance`：DSH bundle，包含 `index.js`（Host 入口，
+  组装 SDK 运行时并注册 HTTP API）、`client.js`（设置页）、`providers/`（内置 Provider 清单与
+  技能）、`locale/`、`scripts/check.mjs`（静态自检）。
+- 发布：`@morning-start/dsh-context-enhance-sdk` 与根 bundle 都作为 npm 包发布；SDK 先发，
+  根包以 `^版本` 依赖它。tag 发布时两者的 `version` 必须一致、等于 tag 去掉 `v`。
+  详细发布说明见 [docs/RELEASE.md](docs/RELEASE.md)（若存在）。
+
 ## 功能
 
 - **按 Provider 开关**：每张卡片一个开关，同时管理该项目的 MCP 服务与技能组。
@@ -61,9 +76,9 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
   `tools/pre-execute`、`tools/post-execute`、`tools/result` 事件拦截与改写工具调用/结果。
   Context Mode 适配器会在整文件读取过大时拒绝并给出 `ctx_execute` 调用示例，并把大段文本结果
   索引后替换为 `ctx_search` 指针（见下文「Context Mode 集成范围」）。
-- **加载策略可插拔**：全局 / 项目级 / 会话级分别位于 `src/host/scopes/global.js` /
+- **加载策略可插拔**：全局 / 项目级 / 会话级分别位于 `packages/sdk/src/scopes/global.js` /
   `project.js` / `session.js`；新增一种加载方式只需新增一个策略模块并在
-  `src/host/scopes/index.js` 注册，Hub 与设置页都不用改。
+  `packages/sdk/src/scopes/index.js` 注册，Hub 与设置页都不用改。
 - **中英双语**：插件元数据、设置页界面与 Provider 描述均有 `en` / `zh`。
 
 ## 内置 Provider
@@ -210,8 +225,8 @@ Context Mode 原生插件由 hooks + MCP server + 管理技能组成。本插件
 
 字段说明、校验规则与示例见 [docs/PROVIDERS.md](docs/PROVIDERS.md)。
 
-如果新增的不是 Provider，而是一种**新的加载方式**：在 `src/host/scopes/` 加一个策略模块
-（生命周期钩子 + 中英 `presentation`），再登记到 `src/host/scopes/index.js` 即可；Hub 只负责
+如果新增的不是 Provider，而是一种**新的加载方式**：在 `packages/sdk/src/scopes/` 加一个策略模块
+（生命周期钩子 + 中英 `presentation`），再登记到 `packages/sdk/src/scopes/index.js` 即可；Hub 只负责
 把事件路由给对应策略并合并视图，设置页只渲染策略给的标签与状态文案。接口说明见
 [docs/PROVIDERS.md](docs/PROVIDERS.md#新增一种加载策略)。
 
@@ -222,42 +237,50 @@ Context Mode 原生插件由 hooks + MCP server + 管理技能组成。本插件
 ## 工作方式
 
 ```
-index.js                       Host 入口：inject skills/mcpManager/tools + dsh-scope，Config（enabled，volatile）
-src/host/catalog.js            读取 providers/*/provider.json 与技能（scope / category / risks / tools / toolPipeline 校验）
-src/host/frontmatter.js        SKILL.md 的轻量 front matter 解析（无运行时依赖）
-src/host/hub.js                生命周期事件路由 + 策略装配 + 状态合并 + DSH 工具管线路由
-src/host/scopes/index.js       加载策略注册表（global / project / session）；策略自带 presentation 标签
-src/host/scopes/global.js      全局策略：单实例、外部复用、懒启动、空闲回收
-src/host/scopes/project.js     项目级策略：项目根实例池、会话绑定、工具/技能隔离、哈希实例名
-src/host/scopes/session.js     会话级策略：每个 live 会话独立实例、随会话停止、cwd 变更重建
-src/host/scopes/shared.js      策略共用工具：MCP 条目构建、状态归一化、中英文案
-src/host/pipelines/index.js    工具管线适配器注册表
-src/host/pipelines/context-mode.js  Context Mode 的 pre/post/result 适配器（DSH 事件 → ctx_* 行为）
-src/host/taxonomy.js           category / risk 的中英标签
-src/host/http.js               /api/context-enhance/state（GET）、/toggle、/retry（POST，需登录）
-client.js                      设置页：类别 / 风险 / 范围徽标，策略提供的状态文案、卡片、开关、轮询
-providers/                    CodeGraph / Serena / Sidegraph / Context Mode 的清单、技能与许可证声明
-scripts/check.mjs              不依赖宿主的静态自检
-test/                          node --test 单元测试
+index.js                           Host 入口：Config（enabled / installConsent / 阈值）、inject，调用 SDK 组装 Hub
+client.js                          设置页：类别 / 风险 / 范围徽标，状态文案、初始化状态、卡片、开关、轮询
+providers/                         CodeGraph / Serena / Sidegraph / Context Mode 的清单、技能与许可证声明
+scripts/check.mjs                  不依赖宿主的静态自检（清单、技能、locale、package files 等）
+pnpm-workspace.yaml / pnpm-lock.yaml   workspace 定义与依赖锁
+
+packages/sdk/                      @morning-start/dsh-context-enhance-sdk（workspace 库包）
+  index.js                         SDK 入口；子路径导出见 packages/sdk/package.json
+  src/catalog.js                   读取 providers/*/provider.json 与技能（scope / category / risks / tools / toolPipeline 校验）
+  src/frontmatter.js               SKILL.md 的轻量 front matter 解析（无运行时依赖）
+  src/hub.js                       生命周期事件路由 + 策略装配 + 状态合并 + DSH 工具管线路由
+  src/scopes/index.js              加载策略注册表（global / project / session）；策略自带 presentation 标签
+  src/scopes/global.js             全局策略：单实例、外部复用、懒启动、空闲回收
+  src/scopes/project.js            项目级策略：项目根实例池、会话绑定、工具/技能隔离、哈希实例名
+  src/scopes/session.js            会话级策略：每个 live 会话独立实例、随会话停止、cwd 变更重建
+  src/scopes/shared.js             策略共用工具：MCP 条目构建、状态归一化、中英文案
+  src/pipelines/index.js           工具管线适配器注册表
+  src/pipelines/context-mode.js    Context Mode 的 pre/post/result 适配器（DSH 事件 → ctx_* 行为）
+  src/bootstrap/definitions.js     CodeGraph / Serena / Sidegraph 的自动初始化定义
+  src/bootstrap/runner.js          单飞状态机、问题封装、共享 bin 目录、重试 / 取消
+  src/bootstrap/questions.js       原生 userQuestions 安装授权问题（含命令与四个选项）
+  src/bootstrap/shell.js           PATH 查找与固定 argv 的进程执行（超时、中止、输出截断）
+  src/taxonomy.js                  category / risk 的中英标签
+  src/http.js                      /api/context-enhance/state（GET）、/toggle、/retry、/limits（POST，需登录）
+  test/*.test.mjs                  node --test 单元测试（48 项）
 ```
 
 - **配置**：`Config = Schema.object({ enabled: dict(boolean) })`，`.volatile()` 由 `dsh-settings`
   投影；设置页通过 Host 的 `ctx.settings.update('dsh-context-enhance', …)` 写入。旧版的
   `roots` 字段已不再使用（配置里残留也不会报错）。
-- **加载策略注册表**：`src/host/scopes/index.js` 暴露 `defaultScopeDefinitions`
+- **加载策略注册表**：`packages/sdk/src/scopes/index.js` 暴露 `defaultScopeDefinitions`
   （`{ id, create, normalizeManifest? }`）与 `resolveScope()`。Hub 用注册表把 Provider 分组、
   创建策略，再把每个策略的 `view()` 合并进 Provider 状态；`presentation`（徽标、等待 / 就绪
   文案、是否展示详情与已载入技能数）也由策略提供，并随 `state.providers[].presentation`
   返回。新增一种加载方式不改 Hub / Client。清单校验和 scope 专属字段提取走
   `normalizeManifest()`；`scopeDefinitions` 选项可注入测试用策略或额外策略。
-- **全局策略**（`src/host/scopes/global.js`）：`plan()` 在启用时确定名字并把技能用
+- **全局策略**（`packages/sdk/src/scopes/global.js`）：`plan()` 在启用时确定名字并把技能用
   `ctx.skills.register()` 注册到全局层，但**不启动 MCP**；`ensure()` 在会话首次回合
   （`agent/inbox/claimed` 或 `agent/pre-step`）调用 `ctx.mcpManager.register(name, entry)`
   启动唯一实例，并记录使用者。
   同名外部 MCP（包括独立的 `@deepseek-ai/dsh-mcp-client` 行，按已注册的 `mcp__<name>__*` 工具
   判断）会被复用，禁用行时用 `<name>-enhance` 备用名。`rec.users` 为空的全局实例 5 分钟后停止
   （技能保留）；下次使用再启动。
-- **项目级策略**（`src/host/scopes/project.js`）：
+- **项目级策略**（`packages/sdk/src/scopes/project.js`）：
   - 会话生命周期：`agent/created` 只登记绑定状态，不绑定/不启动；`agent/inbox/claimed`（回合开始）
     和 `agent/pre-step` 由 Hub 调用策略的 `activate()` 绑定启用中的 Provider 并启动实例；
     `agent/disposed` 释放；Hub 启动时扫描 `ctx.agents.list()` 登记已有会话（不启动）。切换目录在下一次
@@ -281,17 +304,17 @@ test/                          node --test 单元测试
   `presentation.badge` / `waiting` / `detail` / `ready` / `readyNoCount`（`{ en, zh }`），并
   用 `showDetailWhenActive`、`showSkillsLoaded` 决定详情与技能计数的显示位置。新增策略或语言
   只需改策略模块。
-- **会话级策略**（`src/host/scopes/session.js`）：与项目级同样只在 `activate()`（首次
+- **会话级策略**（`packages/sdk/src/scopes/session.js`）：与项目级同样只在 `activate()`（首次
   `agent/inbox/claimed` / `agent/pre-step`）时登记 MCP 实例与 Agent 作用域技能；实例只属于
   该会话，`agent/disposed` 时立即卸载。实例名带会话与序号哈希，cwd 变更时下一次 `pre-step`
   会替换实例。`refreshRestrictions` 同时应用「其它会话实例的工具」与清单 `tools.deny` 的隐藏。
-- **工具管线**（`src/host/pipelines/`）：Hub 在 `start()` 注册
+- **工具管线**（`packages/sdk/src/pipelines/`）：Hub 在 `start()` 注册
   `tools/pre-execute` / `tools/post-execute` / `tools/result` 监听；每个 Agent 的活跃
   Provider 实例通过 `attachCapabilities()` / `detachCapabilities()` 维护自己的适配器附件。
   pre-execute 先 `await next()`，只在基础决策为 `allow` 时让适配器返回 `deny` / `ask`；
   post-execute 同样先取基础 `accept`，再依次让适配器改写结果。适配器通过 Hub 的
   `callTool()` 做内部 MCP 调用（不写会话日志、带重入保护），失败按 fail-open 保留原结果。
-  新增一种适配器在 `src/host/pipelines/index.js` 注册；Provider 清单只引用 id。
+  新增一种适配器在 `packages/sdk/src/pipelines/index.js` 注册；Provider 清单只引用 id。
 - **Context Mode 适配器**：`preExecute` 只拦截超过 16 KiB 的整文件 `read`（带 `offset` /
   `limit` 的分页读取放行），`postExecute` 对超过 4 KiB 的纯文本结果调用同一实例的
   `ctx_index` 并替换为 `ctx_search` 指针，`read` / `read_image` / `ctx_*` 自身不替换。
@@ -329,10 +352,15 @@ test/                          node --test 单元测试
   可能随上游变化。
 - **远端执行主机未适配**：项目根按本机文件系统路径解析并启动本机 MCP 进程；使用远端执行主机的
   会话应视为不支持项目级自动实例（本地子代理 / 本地会话正常工作）。
-- **只在本地注册**：不写入用户的 `cordis.patch.yml` 外部 MCP 行、不修改 `~/.dsh/AGENTS.md`、
-  不安装上游 CLI、不运行 `codegraph init` / `sidegraph-init`。Context Mode 通过
+- **只在本地注册与自动初始化**：不写入用户的 `cordis.patch.yml` 外部 MCP 行、不修改
+  `~/.dsh/AGENTS.md`、不写 Claude/Codex/git hooks。开启 Provider 后首次使用会自动运行
+  Provider 自身的初始化（`codegraph init` / `sync`、`serena project index`、
+  `graphify update .`、`sidegraph-init --no-hooks --no-settings`、追加 `.gitignore`）；缺系统级
+  工具（`codegraph` CLI、`uv`、`graphify` 引擎）时先通过原生提问展示安装命令，由用户选择让
+  Agent 安装（只执行固定命令）或自行安装，之后每 10 分钟在下次激活时后台刷新一次。详见
+  [docs/AUTO_INIT.md](docs/AUTO_INIT.md)。Context Mode 通过
   `npx --yes context-mode@2.2.24` 运行（缓存由 npm 管理），不写入全局 npm；索引目录仍是
-  上游自己的 `~/.context-mode`。索引与 `.sidegraph`/`.serena` 的初始化仍由用户按上游文档完成。
+  上游自己的 `~/.context-mode`，无需额外初始化。
 - **同名外部 MCP 复用**只适用于全局 Provider（如 CodeGraph）：本插件无法停掉外部服务；关闭开关
   只撤销自己的技能。外部服务被禁用/删除时，下一次对账会自动改注册/启动自己的同名服务（首选
   名被占用则用 `<name>-enhance`）。如果外部同名独立行尚未产出任何工具（连接中/失败），工具
@@ -342,8 +370,10 @@ test/                          node --test 单元测试
 ## 检查与测试
 
 ```bash
-node scripts/check.mjs     # 静态自检：清单、技能、locale、package files 等
-npm test                   # node --test 单元测试（不启动宿主）
+pnpm install               # 首次：安装 devDependencies 并链接 workspace 里的 SDK 包
+pnpm test                  # pnpm --filter "./packages/*" run test → node --test（48 项，位于 packages/sdk/test/）
+pnpm run check             # pnpm test + node scripts/check.mjs
+node scripts/check.mjs     # 仅静态自检：清单、技能、locale、package files 等（需先 pnpm install）
 ```
 
 在 DSH 里还可以用 `dsh_plugin_check`（插件结构与展示资源）与 `dsh_project_check`
@@ -364,6 +394,12 @@ dsh plugin --profile <profile> add @morning-start/dsh-context-enhance
 dsh_sandbox { action: 'create', name: 'context-enhance-dev', plugin: '<本目录>' }
 dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 ```
+
+本仓库使用 pnpm workspace（`pnpm-workspace.yaml` 的 `packages/*`）：SDK 包在 `packages/sdk`，
+根包以 `"@morning-start/dsh-context-enhance-sdk": "workspace:^"` 依赖它。修改 SDK 后不需要
+构建（纯 ESM），`pnpm install` 会把 `node_modules/@morning-start/dsh-context-enhance-sdk`
+链接到 `packages/sdk`；重新加载插件 / 重启宿主即可生效。`pnpm test` 只跑 SDK 包里的单元测试；
+根包的 `scripts/check.mjs` 负责插件侧的目录与打包检查。
 
 本地开发也可以在确认风险后按 DSH 的本地插件安装流程（`DSH_ALLOW_LOCAL_PLUGIN_INSTALL=1` +
 插件管理里添加本地目录）安装到目标 profile。
@@ -496,6 +532,39 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 - 验收期间的一次操作失误已恢复：在错误的项目目录下执行沙盒 `up`，导致 `enhance` 沙盒的
   profile 被重新生成；已按原索引重建 profile（重新链接本插件、重新应用全局测试模型），
   `home/sessions` 历史未受影响，随后完成了上述验收。
+
+### 项目结构：pnpm workspace + SDK 包（2026-12-23）
+
+- 仓库改为 pnpm workspace（对齐 dsh-factory 的「根 bundle + packages/<sdk>」结构）：根包
+  `@morning-start/dsh-context-enhance` 是 DSH bundle，`packages/sdk` 是
+  `@morning-start/dsh-context-enhance-sdk`（宿主侧运行时库）；根包通过
+  `"workspace:^"` 依赖 SDK，`index.js` 只做 Host 接线（`loadCatalog` / `createHub` /
+  `ROW_ID` / `registerHttpApi` / `createBootstrap` 来自 SDK）。
+- 原 `src/host/**` 与 `test/*.test.mjs` 迁入 `packages/sdk/src` 与 `packages/sdk/test`
+  （测试内部改为相对包内 `src/`，catalog 根目录用 `../../..`）；`scripts/check.mjs` 从 SDK
+  包导入 `loadCatalog` 与 `buildSkillRegistration`。新增 `pnpm-workspace.yaml`、
+  `pnpm-lock.yaml`、`packages/sdk/README.md`、`docs/RELEASE.md`；`checks.json` 的
+  `files-listed` 排除 `packages` / pnpm 文件（SDK 作为独立 npm 包发布，不进根包 tarball）。
+- SDK 保持纯 ESM JS（无构建步骤、无运行时第三方依赖），与 dsh-factory SDK 的 TypeScript +
+  `dist` 不同；包名、子路径导出与「根包 workspace 依赖 + 双包发布」对齐其新结构。
+- 脚本：`pnpm test` → `pnpm --filter "./packages/*" run test`（SDK 48 项）；
+  `pnpm run check` → `pnpm test` + `node scripts/check.mjs`。
+- CI（`.github/workflows/ci.yml`）改用 pnpm：`pnpm install --frozen-lockfile` 后 `pnpm test`
+  与 `node scripts/check.mjs`。Release 工作流改为 workspace 双包发布：tag 版本必须同时等于
+  根包与 SDK 的 `version` → `pnpm install --frozen-lockfile` + `pnpm run check` →
+  `pnpm pack` 两个包（根包的 `workspace:^` 会被写成 `^X.Y.Z`）→
+  `npm publish <tarball> --provenance --access public`（先 SDK 后根包）→ 创建 GitHub Release。
+- 验证：`pnpm install`（`pnpm-workspace.yaml` 设 `autoInstallPeers: false`，不把宿主提供的
+  `@deepseek-ai/dsh-scope` 当公网依赖安装）；`pnpm run check` 48/48 + 静态检查通过；
+  `dsh_project_check` 12/12；`dsh_plugin_check` 0 fail / 2 预期 warn。
+  两个 `pnpm pack` tarball 检查：根包 `package.json` 中 SDK 依赖是 `^0.2.0`（没有
+  `workspace:`），根包内不含 `packages/`；在临时目录 `npm install --legacy-peer-deps` 安装两个
+  tarball 后，`import { loadCatalog, createBootstrap, createHub, ROW_ID }` 从 SDK 正常工作。
+  沙盒 `enhance` 重启并发送一条消息：插件加载成功（`/state` 200），CodeGraph / Serena /
+  Sidegraph 仍自动初始化到 `ready`，MCP 1 / 22 / 27 个工具。
+- 尚未发布：根包 0.2.0 已在 npm 上；下一次发版需把根包与 SDK 一起升到同一新版本（例如
+  `0.3.0`），并在 npm 上为 `@morning-start/dsh-context-enhance-sdk` 单独配置 Trusted
+  Publisher（当前只配了根包）或提供 `NPM_TOKEN` secret。真实的双包 OIDC 发布未验证。
 
 ## 许可
 

@@ -6,8 +6,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadCatalog } from '../src/host/catalog.js'
-import { buildSkillRegistration } from '../src/host/skills.js'
+import { loadCatalog, buildSkillRegistration } from '@morning-start/dsh-context-enhance-sdk'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const errors = []
@@ -60,7 +59,10 @@ const covered = rel => {
   }
   return false
 }
-const skipTop = new Set(['.git', 'node_modules', 'tmp', 'package.json', '.gitignore', '.gitattributes', 'checks.json', 'market.json', '.dsh-sandbox.json'])
+const skipTop = new Set([
+  '.git', 'node_modules', 'tmp', 'package.json', '.gitignore', '.gitattributes', 'checks.json', 'market.json',
+  '.dsh-sandbox.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'packages',
+])
 const skipPrefix = ['.github/']
 const walk = dir => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

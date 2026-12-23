@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseFrontmatter } from '../src/host/frontmatter.js'
+import { parseFrontmatter } from '../src/frontmatter.js'
 
 test('folded block scalar joins lines and keeps paragraph breaks', () => {
   const text = '---\nname: demo\ndescription: >-\n  one line\n  continues here\n\n  second paragraph\n---\n\n# Body\n\nText.\n'

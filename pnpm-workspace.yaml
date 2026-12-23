@@ -1,0 +1,7 @@
+packages:
+  - "packages/*"
+
+# The DSH host provides the @deepseek-ai/dsh-scope peer (its ^0.3.0 range is not
+# published on the public registry by that name), so never auto-install peers
+# while working on the workspace.
+autoInstallPeers: false

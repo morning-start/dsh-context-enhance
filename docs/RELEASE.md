@@ -1,0 +1,73 @@
+# 发布（Release）
+
+本仓库是 pnpm workspace，发布物有两个 npm 包，**版本锁步**（同一个 `X.Y.Z`）：
+
+| 发布顺序 | 包 | 位置 | 说明 |
+|---|---|---|---|
+| 1 | `@morning-start/dsh-context-enhance-sdk` | `packages/sdk` | 宿主侧运行时库；无 `dsh.bundle`，不带插件行 |
+| 2 | `@morning-start/dsh-context-enhance` | 仓库根 | DSH 插件 bundle；依赖上者 `^X.Y.Z` |
+
+## 发版步骤
+
+1. 把根 `package.json` 与 `packages/sdk/package.json` 的 `version` 改成同一个新版本 `X.Y.Z`
+   （当前仓库是 `0.2.0`，但该版本已经发布过根包；下一次发版请直接从 `0.3.0` 开始）。
+2. `pnpm install`（确认 workspace 链接正常；通常 lockfile 无需变化）、`pnpm run check` 全部通过。
+3. 提交后打 tag 并推送：
+
+   ```bash
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+4. GitHub Actions 的 [release.yml](../.github/workflows/release.yml) 由 tag 触发：
+   - 校验 tag（去掉 `v`）同时等于根包与 SDK 包的 `version`；
+   - `pnpm install --frozen-lockfile`，运行 `pnpm run check`（SDK 的 48 项单测 + 静态自检）；
+   - 用 `pnpm pack` 分别打包 SDK 与根包（`pnpm pack` 会把根包的 `workspace:^` 改写成 `^X.Y.Z`；
+     **不要用 `npm pack` / `npm publish` 直接对根目录操作**，否则 `workspace:` 协议不会被替换）；
+   - 用 `npm publish <tarball> --provenance --access public` **先发 SDK、再发根包**；registry 上已存在
+     的 `name@version` 会跳过（允许 tag 补建 Release 而不会重复发布）；
+   - 创建 / 复用 GitHub Release，上传资产 `dsh-context-enhance.tgz`（根包 tarball）。
+
+## 凭据
+
+- 首选仓库 secret `NPM_TOKEN`（如果配置了）；否则走 OIDC Trusted Publishing。
+- Trusted Publisher 是**每个包单独配置**的。根包 `@morning-start/dsh-context-enhance` 已配置
+  （workflow `release.yml`，仓库 `morning-start/dsh-context-enhance`）。
+  **新增的 SDK 包需要在 npmjs.com 上为它单独添加 Trusted Publisher**：
+
+  | 字段 | 值 |
+  |---|---|
+  | Provider | GitHub Actions |
+  | Repository | `morning-start/dsh-context-enhance` |
+  | Workflow filename | `release.yml` |
+  | Environment | 留空 |
+
+  在完成这一步（或配置 `NPM_TOKEN` secret）之前，SDK 的发布步骤会因为匿名而失败（404 / ENEEDAUTH）；
+  根包的发布步骤不会被跳过——失败会直接报错。
+- 本地非 CI 发布（需要 npm 账号具备 2FA / bypass-2FA token）：在 `packages/sdk` 与根目录分别
+  `pnpm publish --no-git-checks --access public`（顺序同上；需先 `NPM_TOKEN` 登录并显式指定
+  `--registry=https://registry.npmjs.org`）。
+
+## 发布前的本地自检
+
+```bash
+pnpm install
+pnpm run check
+# 看两个 tarball 的内容（不会发布）
+mkdir -p /tmp/pack-sdk /tmp/pack-root
+(cd packages/sdk && pnpm pack --pack-destination /tmp/pack-sdk)
+pnpm pack --pack-destination /tmp/pack-root
+# 根 tarball 的 package.json 中依赖必须是 "^X.Y.Z"，不能出现 "workspace:"
+tar -xOf /tmp/pack-root/*.tgz package/package.json | grep dsh-context-enhance-sdk
+```
+
+也可以在沙盒里用 `dsh_sandbox` 的 `create` / `start` 验证链接安装；根包在本地 profile 里通过
+`link:` 安装时，`workspace:^` 由 pnpm 链接到 `packages/sdk`，重新加载插件即可生效。
+
+## 备注
+
+- `release.yml` 由 `dsh-plugin-creator` 模板生成；本仓库把它改成了 workspace 双包发布，仍需保留
+  `release:pipeline` 规则要求的要素（`v*` tag 触发、tag 与 `package.json` version 比对、
+  `npm publish`、`gh release create`、`concurrency`、`id-token: write`、不按 token 条件跳过步骤）。
+- 2026-12-23 的自动初始化与 workspace 改造之后**尚未发布新版本**；本地验证见
+  [README](../README.md) 的验证记录。

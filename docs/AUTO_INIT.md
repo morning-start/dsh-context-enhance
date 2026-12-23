@@ -93,17 +93,21 @@ questions })` 发起，与 `ask_user_question` 使用同一套界面与回答结
 
 ## 3. 实现位置
 
+宿主侧运行时位于 workspace SDK 包 `packages/sdk`（`@morning-start/dsh-context-enhance-sdk`）；
+根 `index.js` 只负责 DSH Host 接线与 `Config`（`ctx.userQuestions`、`installConsent`），
+`client.js` 是设置页。下表路径相对仓库根。
+
 | 位置 | 作用 |
 |---|---|
-| `src/host/bootstrap/shell.js` | PATH 查找（`whichSync`，支持额外目录与 Windows PATHEXT）、`createExec`（固定 argv、Windows `.cmd` 包装、进程树超时/中止、输出截断、stdin 关闭） |
-| `src/host/bootstrap/questions.js` | `buildInstallQuestion` / `askInstallChoice`：构造原生问题（含命令代码块与四个选项），把 label 映射为动作；无服务/失败时返回 `manual` |
-| `src/host/bootstrap/definitions.js` | 三个 Provider 的 `run(ctx)` 定义、`ensureGitignoreEntry`、`REFRESH_MS`、`GRAPHIFY_VERSION` |
-| `src/host/bootstrap/runner.js` | 单飞状态机、步骤日志、提问包装与「总是允许」、共享 bin 目录、`ensure/view/roots/retryProvider/cancel/shutdown` |
-| `src/host/bootstrap/index.js` | 导出入口 |
-| `src/host/scopes/global.js` | CodeGraph：根解析（git 根）、门控（ready 后才 `startInstance`）、`primaryAgent`、关闭时 `cancelBootstrap` |
-| `src/host/scopes/project.js` | 项目实例拆成 `ensureInstanceFor`（不注册）与 `startInstance`（门控后注册）；`ensureBootstrapFor` 在每次绑定时触发；`view` 对未启动实例报 `waiting`；关闭时取消 |
-| `src/host/hub.js` | 新选项 `bootstrap`；`host.ensureBootstrap/cancelBootstrap/bootstrapView`；`state.providers[].bootstrap`；`retry()` 先重跑非 ready 的初始化再走策略重试；`shutdown()` 释放 |
-| `src/host/catalog.js` | 校验 `provider.json` 的 `bootstrap` 必须是已知定义之一 |
+| `packages/sdk/src/bootstrap/shell.js` | PATH 查找（`whichSync`，支持额外目录与 Windows PATHEXT）、`createExec`（固定 argv、Windows `.cmd` 包装、进程树超时/中止、输出截断、stdin 关闭） |
+| `packages/sdk/src/bootstrap/questions.js` | `buildInstallQuestion` / `askInstallChoice`：构造原生问题（含命令代码块与四个选项），把 label 映射为动作；无服务/失败时返回 `manual` |
+| `packages/sdk/src/bootstrap/definitions.js` | 三个 Provider 的 `run(ctx)` 定义、`ensureGitignoreEntry`、`REFRESH_MS`、`GRAPHIFY_VERSION` |
+| `packages/sdk/src/bootstrap/runner.js` | 单飞状态机、步骤日志、提问包装与「总是允许」、共享 bin 目录、`ensure/view/roots/retryProvider/cancel/shutdown` |
+| `packages/sdk/src/bootstrap/index.js` | 导出入口 |
+| `packages/sdk/src/scopes/global.js` | CodeGraph：根解析（git 根）、门控（ready 后才 `startInstance`）、`primaryAgent`、关闭时 `cancelBootstrap` |
+| `packages/sdk/src/scopes/project.js` | 项目实例拆成 `ensureInstanceFor`（不注册）与 `startInstance`（门控后注册）；`ensureBootstrapFor` 在每次绑定时触发；`view` 对未启动实例报 `waiting`；关闭时取消 |
+| `packages/sdk/src/hub.js` | 新选项 `bootstrap`；`host.ensureBootstrap/cancelBootstrap/bootstrapView`；`state.providers[].bootstrap`；`retry()` 先重跑非 ready 的初始化再走策略重试；`shutdown()` 释放 |
+| `packages/sdk/src/catalog.js` | 校验 `provider.json` 的 `bootstrap` 必须是已知定义之一 |
 | `providers/*/provider.json` | CodeGraph / Serena / Sidegraph 增加 `bootstrap` 字段与更新后的前置说明；Context Mode 不变 |
 | `index.js` | 创建 bootstrap 服务（`ctx.userQuestions`、`installConsent` 读写），Config 新增 `installConsent`（volatile dict），传入 `createHub` |
 | `client.js` | 卡片初始化状态行（中英）、需安装提示、命令代码块、日志 `<details>`、重试按钮文案（`重试初始化` / `我已安装，重新检查`）、初始化进行中时轮询刷新；页首说明更新 |

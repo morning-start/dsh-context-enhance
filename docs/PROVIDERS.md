@@ -41,7 +41,7 @@ providers/
 ### 内置加载策略
 
 加载策略把「什么时候启动、实例怎么共享、技能和工具放在哪一层、卡片显示什么标签」
-收在一个独立的模块里（`src/host/scopes/<scope>.js`）。Hub 只按 `provider.scope`
+收在一个独立的模块里（`packages/sdk/src/scopes/<scope>.js`）。Hub 只按 `provider.scope`
 把生命周期事件路由给对应策略，Client 只渲染策略返回的 `presentation` 文案，不再写
 `scope === 'project'` 这类判断。**新增一个普通 Provider 只需选已有 `scope`，仍然不用改
 Host / Client 代码。**
@@ -64,12 +64,12 @@ Host / Client 代码。**
   立即停止；会话中途切换工作目录时，下一次 `agent/pre-step` 会用新的 cwd 重建该 Provider 的
   实例。要求 `mcp.transport === "stdio"`。适合进程内有 session id 状态、不能在多个会话间
   共享连接的 Provider（例如 Context Mode 的未适配宿主模式）。内置实现见
-  `src/host/scopes/session.js`。
+  `packages/sdk/src/scopes/session.js`。
 
 ### 新增一种加载策略
 
-1. 在 `src/host/scopes/` 新增一个模块，导出工厂和 `presentation`；
-2. 在 `src/host/scopes/index.js` 的 `defaultScopeDefinitions` 里登记 `{ id, create,
+1. 在 `packages/sdk/src/scopes/` 新增一个模块，导出工厂和 `presentation`；
+2. 在 `packages/sdk/src/scopes/index.js` 的 `defaultScopeDefinitions` 里登记 `{ id, create,
    normalizeManifest? }`。
 
 策略工厂签名为 `create({ host, providers })`，返回对象需包含：
@@ -113,12 +113,12 @@ Host / Client 代码。**
 
 ### `toolPipeline` 与 `tools.deny`
 
-`toolPipeline` 选定 `src/host/pipelines/` 里的内置适配器。Hub 在 Provider 实例绑定到某个
+`toolPipeline` 选定 `packages/sdk/src/pipelines/` 里的内置适配器。Hub 在 Provider 实例绑定到某个
 Agent 时调用 `attachCapabilities`，并在 `tools/pre-execute`、`tools/post-execute`、
 `tools/result` 上把事件路由给它：
 
 ```js
-// src/host/pipelines/context-mode.js 的接口
+// packages/sdk/src/pipelines/context-mode.js 的接口
 preExecute({ exec, instance, state })   // 返回 { kind: 'deny', reason } 或 undefined
 postExecute({ exec, result, decision, instance, callTool, state })
 onResult({ exec, result, state })
@@ -219,7 +219,7 @@ Call `{{tool:search}}` before grep or read. ...
 - 上游只有 Claude/Codex 插件 hooks：普通 Provider 只搬 MCP 与技能文本，不移植 hooks。用
   `skillNote` 明确告知模型：工具名是 `mcp__<server>__<tool>`、没有自动提醒/注入、上游 slash
   命令对应本插件的 `<prefix><name>` 技能。Sidegraph 的 `skillNote` 就是范例。若要自动拦截
-  DSH 工具，需要新增内置 `toolPipeline` 适配器（见 `src/host/pipelines/context-mode.js`）。
+  DSH 工具，需要新增内置 `toolPipeline` 适配器（见 `packages/sdk/src/pipelines/context-mode.js`）。
 - 上游 MCP 工具名里带非 `[A-Za-z0-9_]` 字符：先确认 DSH 的 `mcp-client` 规范化后的名字，
   再把技能里的 `{{tool:…}}` 写对；`mcp__` 前缀只保证 serverName 部分正确。
 
@@ -238,7 +238,7 @@ Call `{{tool:search}}` before grep or read. ...
 - 声明 `skills` 时必须至少有含 `SKILL.md` 的技能目录；不写 `skills` 就是纯 MCP。
 - `scope: "project"` 只支持 `stdio`；`projectRoot` 只能是 `cwd` / `git` / `serena`。
 - `scope: "session"` 只支持 `stdio`，实例名带会话/序号哈希；每个 live 会话独立实例，不共享
-  连接。`category` / `risks` 只能使用 `src/host/taxonomy.js` 中的 id。
+  连接。`category` / `risks` 只能使用 `packages/sdk/src/taxonomy.js` 中的 id。
 - 项目级实例名由 `<serverName>-<哈希>` 生成（13 位哈希后缀），因此 `serverName` 基础名不要太长。
 - 全局 Provider 的能力：同名且启用的外部 MCP 会被复用；如果首选名被一个**禁用**的配置行占用，
   会以 `<serverName>-enhance`（必要时 `-enhance2`…）注册，并把实际名字替换进技能的工具占位符。

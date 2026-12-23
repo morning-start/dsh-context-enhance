@@ -8,15 +8,17 @@
  * plugin's volatile Config so flipping a switch updates live registrations
  * without remounting the plugin. Loading is lazy: a provider starts only when
  * a session takes a model turn, according to its scope's loading strategy.
+ *
+ * This package is the DSH bundle: the Host entry, the web settings page
+ * (`client.js`), the provider catalog and its skills. The host-side runtime
+ * lives in the workspace SDK package `@morning-start/dsh-context-enhance-sdk`
+ * (`packages/sdk`), declared as a `workspace:^` dependency.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import Schema from '@deepseek-ai/schemastery'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { loadCatalog } from './src/host/catalog.js'
-import { createHub, ROW_ID } from './src/host/hub.js'
-import { registerHttpApi } from './src/host/http.js'
-import { createBootstrap } from './src/host/bootstrap/index.js'
+import { loadCatalog, createHub, ROW_ID, registerHttpApi, createBootstrap } from '@morning-start/dsh-context-enhance-sdk'
 
 export const name = 'dsh-context-enhance'
 

@@ -4,10 +4,10 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadCatalog } from '../src/host/catalog.js'
-import { buildSkillRegistration } from '../src/host/skills.js'
+import { loadCatalog } from '../src/catalog.js'
+import { buildSkillRegistration } from '../src/skills.js'
 
-const root = fileURLToPath(new URL('..', import.meta.url))
+const root = fileURLToPath(new URL('../../..', import.meta.url))
 
 test('shipped catalog loads CodeGraph, Serena, Sidegraph, and Context Mode with their skills', () => {
   const { providers, problems } = loadCatalog(root)

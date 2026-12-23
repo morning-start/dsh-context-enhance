@@ -50,7 +50,10 @@
         "market.json",
         ".github/workflows/release.yml",
         ".github/workflows/ci.yml",
-        ".dsh-sandbox.json"
+        ".dsh-sandbox.json",
+        "packages",
+        "pnpm-workspace.yaml",
+        "pnpm-lock.yaml"
       ]
     },
     {

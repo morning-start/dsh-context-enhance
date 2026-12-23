@@ -1,0 +1,44 @@
+{
+  "name": "@morning-start/dsh-context-enhance-sdk",
+  "version": "0.2.0",
+  "description": "Context Enhance SDK: the host-side provider runtime for the DSH Context Enhance bundle — catalog loading, the hub and its loading strategies, provider auto-initialization with install-command consent, DSH tool pipelines and the settings HTTP API.",
+  "license": "MIT",
+  "author": "morning-start",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./catalog": "./src/catalog.js",
+    "./hub": "./src/hub.js",
+    "./http": "./src/http.js",
+    "./scopes": "./src/scopes/index.js",
+    "./pipelines": "./src/pipelines/index.js",
+    "./bootstrap": "./src/bootstrap/index.js",
+    "./skills": "./src/skills.js",
+    "./frontmatter": "./src/frontmatter.js",
+    "./taxonomy": "./src/taxonomy.js",
+    "./errors": "./src/errors.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/morning-start/dsh-context-enhance.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/morning-start/dsh-context-enhance#readme",
+  "bugs": {
+    "url": "https://github.com/morning-start/dsh-context-enhance/issues"
+  }
+}

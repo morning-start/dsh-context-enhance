@@ -6,10 +6,10 @@ import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   GRAPHIFY_VERSION, REFRESH_MS, createBootstrap, createExec, ensureGitignoreEntry,
-} from '../src/host/bootstrap/index.js'
-import { loadCatalog } from '../src/host/catalog.js'
+} from '../src/bootstrap/index.js'
+import { loadCatalog } from '../src/catalog.js'
 
-const rootDir = fileURLToPath(new URL('..', import.meta.url))
+const rootDir = fileURLToPath(new URL('../../..', import.meta.url))
 const { providers } = loadCatalog(rootDir)
 const providerOf = id => {
   const provider = providers.find(candidate => candidate.id === id)
@@ -120,7 +120,7 @@ function commandsOf(world) {
 // ---------------------------------------------------------------- questions
 
 test('askInstallChoice: labels map to actions, "always" remembers, free text cannot trigger a command, and a missing service falls back to manual', async () => {
-  const { askInstallChoice, buildInstallQuestion } = await import('../src/host/bootstrap/questions.js')
+  const { askInstallChoice, buildInstallQuestion } = await import('../src/bootstrap/questions.js')
   const item = buildInstallQuestion({
     header: 'Demo', question: 'Install?', detail: 'Demo detail.', command: 'demo install --now',
   })

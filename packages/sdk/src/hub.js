@@ -4,9 +4,9 @@
  * Providers are data (see providers/<id>/provider.json). What differs between
  * providers is their loading strategy, selected by `scope`:
  *
- *  - `global`  (src/host/scopes/global.js): one host-wide MCP instance, shared
+ *  - `global`  (src/scopes/global.js): one host-wide MCP instance, shared
  *    by every session; starts on the first model turn and idles out later.
- *  - `project` (src/host/scopes/project.js): one MCP instance per canonical
+ *  - `project` (src/scopes/project.js): one MCP instance per canonical
  *    project root, shared by sessions in that root, with agent-scoped skills
  *    and per-agent tool visibility.
  *
@@ -62,7 +62,7 @@ function readRef(value) {
  *   DSH's scoped-context minter (`createScope` from @deepseek-ai/dsh-scope).
  * @param {Array<{id: string, create: Function}>} [options.scopeDefinitions]
  *   Loading strategies available to this hub. Defaults to the built-ins.
- * @param {object} [options.bootstrap] Provider auto-init service (src/host/bootstrap).
+ * @param {object} [options.bootstrap] Provider auto-init service (src/bootstrap).
  *   When omitted (unit tests, older hosts) providers start exactly as before.
  */
 export function createHub({
@@ -438,7 +438,7 @@ export function createHub({
     }
   }
 
-  /** scope id -> strategy instance (see src/host/scopes/index.js for the contract). */
+  /** scope id -> strategy instance (see src/scopes/index.js for the contract). */
   const strategies = new Map()
   for (const definition of definitions) {
     if (typeof definition.create !== 'function') {
