@@ -1,5 +1,5 @@
 /**
- * Runtime of the Context Lighten hub.
+ * Runtime of the Context Enhance hub.
  *
  * One provider toggles one MCP registration and one group of skills together.
  * Toggles live in the plugin's volatile Config (`enabled`, `roots`), so the
@@ -18,7 +18,7 @@ import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { buildSkillRegistration } from './skills.js'
 
-export const ROW_ID = 'dsh-context-lighten'
+export const ROW_ID = 'dsh-context-enhance'
 
 export class HubError extends Error {
   constructor(code, message, status = 400) {
@@ -45,7 +45,7 @@ function isDirectory(path) {
 function fallbackServerName(preferred, taken) {
   const MAX = 32
   for (let i = 1; i < 1000; i++) {
-    const suffix = i === 1 ? '-lighten' : `-lighten${i}`
+    const suffix = i === 1 ? '-enhance' : `-enhance${i}`
     const room = Math.max(1, MAX - suffix.length)
     const candidate = `${preferred.slice(0, room)}${suffix}`
     if (!taken.has(candidate)) return candidate
@@ -190,7 +190,7 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
         rec.serverName = provider.serverName
       } else {
         let list = []
-        try { list = ctx.mcpManager.list() } catch (error) { warn(`[context-lighten] could not list MCP servers: ${messageOf(error)}`) }
+        try { list = ctx.mcpManager.list() } catch (error) { warn(`[context-enhance] could not list MCP servers: ${messageOf(error)}`) }
         const byName = new Map(list.map(entry => [entry.name, entry]))
         const taken = new Set(byName.keys())
         let name = provider.serverName
@@ -223,10 +223,10 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
     if (rec === undefined) return
     registrations.delete(id)
     if (rec.mcpDisposer !== undefined) {
-      try { await rec.mcpDisposer() } catch (error) { warn(`[context-lighten] MCP unmount failed for ${id}: ${messageOf(error)}`) }
+      try { await rec.mcpDisposer() } catch (error) { warn(`[context-enhance] MCP unmount failed for ${id}: ${messageOf(error)}`) }
     }
     for (const dispose of rec.skillDisposers.reverse()) {
-      try { await dispose() } catch (error) { warn(`[context-lighten] skill unmount failed for ${id}: ${messageOf(error)}`) }
+      try { await dispose() } catch (error) { warn(`[context-enhance] skill unmount failed for ${id}: ${messageOf(error)}`) }
     }
   }
 
@@ -271,7 +271,7 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
   function reconcile() {
     if (closed) return Promise.resolve()
     const run = chain.then(() => reconcileOnce())
-    chain = run.catch(error => { warn(`[context-lighten] reconcile failed: ${messageOf(error)}`) })
+    chain = run.catch(error => { warn(`[context-enhance] reconcile failed: ${messageOf(error)}`) })
     return run
   }
 
@@ -335,7 +335,7 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
   function state() {
     const defaultCwd = process.cwd()
     let list = []
-    try { list = ctx.mcpManager.list() } catch (error) { warn(`[context-lighten] could not list MCP servers: ${messageOf(error)}`) }
+    try { list = ctx.mcpManager.list() } catch (error) { warn(`[context-enhance] could not list MCP servers: ${messageOf(error)}`) }
     const byName = new Map(list.map(entry => [entry.name, entry]))
     const tools = toolNames()
     let settingsWritable = false
@@ -422,7 +422,7 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
       closed = true
       try { await chain } catch { /* already logged */ }
       await stopAll()
-    }, 'context-lighten: providers')
+    }, 'context-enhance: providers')
     if (typeof ctx.mcpManager.watch === 'function') {
       ctx.effect(() => {
         const controller = new AbortController()
@@ -434,12 +434,12 @@ export function createHub({ ctx, config, providers, problems = [], version = '0.
             }
           } catch (error) {
             if (!controller.signal.aborted && !closed) {
-              warn(`[context-lighten] MCP status stream ended: ${messageOf(error)}`)
+              warn(`[context-enhance] MCP status stream ended: ${messageOf(error)}`)
             }
           }
         })()
         return () => { controller.abort() }
-      }, 'context-lighten: mcp status watch')
+      }, 'context-enhance: mcp status watch')
     }
     void reconcile()
   }

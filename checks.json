@@ -1,7 +1,7 @@
 {
   "version": 1,
   "standard": 2,
-  "description": "Project checks for @morning-start/dsh-context-lighten. Run them with the dsh_project_check tool, or with scripts/check-project.mjs from dsh-plugin-creator. Rules are data; the rule reference is that package's docs/CHECKS.md.",
+  "description": "Project checks for @morning-start/dsh-context-enhance. Run them with the dsh_project_check tool, or with scripts/check-project.mjs from dsh-plugin-creator. Rules are data; the rule reference is that package's docs/CHECKS.md.",
   "rules": [
     {
       "id": "docs:links",

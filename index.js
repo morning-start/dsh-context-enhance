@@ -1,5 +1,5 @@
 /**
- * Context Lighten — one Host plugin that turns a data-driven catalog of
+ * Context Enhance — one Host plugin that turns a data-driven catalog of
  * context-enrichment projects into MCP servers + skills, each switchable from
  * Settings.
  *
@@ -15,7 +15,7 @@ import { loadCatalog } from './src/host/catalog.js'
 import { createHub, ROW_ID } from './src/host/hub.js'
 import { registerHttpApi } from './src/host/http.js'
 
-export const name = 'dsh-context-lighten'
+export const name = 'dsh-context-enhance'
 
 /** The hub cannot provide either half without these registries. */
 export const inject = ['skills', 'mcpManager']

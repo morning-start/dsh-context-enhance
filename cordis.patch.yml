@@ -1,4 +1,4 @@
-# @morning-start/dsh-context-lighten — bundle patch layer.
+# @morning-start/dsh-context-enhance — bundle patch layer.
 #
 # One inserted Host row. No agent preset is patched, so installing this bundle
 # leaves every existing preset's composition unchanged.
@@ -12,5 +12,5 @@
 # with no Host row at all. `dsh_plugin_check` reports a Host row as `patch-scope`.
 
 - insert:
-    - id: dsh-context-lighten
-      name: '@morning-start/dsh-context-lighten'
+    - id: dsh-context-enhance
+      name: '@morning-start/dsh-context-enhance'

@@ -1,6 +1,6 @@
 # Third-party notices
 
-Context Lighten is MIT-licensed (see `LICENSE`). It redistributes no upstream
+Context Enhance is MIT-licensed (see `LICENSE`). It redistributes no upstream
 program code; it launches the projects' own MCP servers from the user's machine
 and ships skill text adapted from the projects below. The full upstream license
 texts are kept beside the vendored material.

@@ -1,23 +1,23 @@
 /**
- * Context Lighten — client half.
+ * Context Enhance — client half.
  *
- * A Settings section ("Context lighten") listing every provider the Host
+ * A Settings section ("Context enhance") listing every provider the Host
  * catalog loaded. One switch per provider toggles its MCP server and skills
  * together. The page talks to its own authenticated Host routes
- * (/api/context-lighten/*); the Host owns persistence and registration.
+ * (/api/context-enhance/*); the Host owns persistence and registration.
  */
 window.__ModuleLoader__.load({
-  id: '@morning-start/dsh-context-lighten',
+  id: '@morning-start/dsh-context-enhance',
   factory(require) {
     const React = require('react')
     const h = React.createElement
 
-    const NS = 'context-lighten'
-    const ENTRY_ID = 'context-lighten'
+    const NS = 'context-enhance'
+    const ENTRY_ID = 'context-enhance'
 
     const EN = {
-      'nav.title': 'Context lighten',
-      'page.title': 'Context lighten',
+      'nav.title': 'Context enhance',
+      'page.title': 'Context enhance',
       'page.intro': 'Enable the context projects you want. Each switch loads that project\'s MCP tools and skills together; switching it off unregisters them.',
       'page.note': 'Switches take effect for new model turns. An MCP server can take a moment to connect. Sidegraph is bound to the repository directory you set and serves one repository per registration.',
       'page.loading': 'Reading providers…',
@@ -53,13 +53,13 @@ window.__ModuleLoader__.load({
       'empty.title': 'No providers in the catalog',
       'empty.body': 'Add a folder under providers/ in the plugin to add another project.',
       'settings.unavailable': 'This host has no writable settings service; switches cannot be saved here.',
-      'footer.version': 'Context lighten {version}',
-      'a11y.page': 'Context lighten providers',
+      'footer.version': 'Context enhance {version}',
+      'a11y.page': 'Context enhance providers',
     }
 
     const ZH = {
-      'nav.title': '上下文减负',
-      'page.title': '上下文减负',
+      'nav.title': '上下文增强',
+      'page.title': '上下文增强',
       'page.intro': '按需开启上下文增强项目：勾选后同时载入该项目的 MCP 工具与技能，关闭即卸载。',
       'page.note': '开关对新发起的模型请求生效。MCP 连接需要一点时间。Sidegraph 绑定到下方设置的仓库目录，一次注册只服务一个仓库。',
       'page.loading': '正在读取 Provider…',
@@ -95,12 +95,12 @@ window.__ModuleLoader__.load({
       'empty.title': '目录里还没有 Provider',
       'empty.body': '在插件的 providers/ 下添加一个文件夹即可接入更多项目。',
       'settings.unavailable': '当前宿主没有可写的设置服务，开关无法保存。',
-      'footer.version': '上下文减负 {version}',
-      'a11y.page': '上下文减负 Provider 列表',
+      'footer.version': '上下文增强 {version}',
+      'a11y.page': '上下文增强 Provider 列表',
     }
 
     const STYLES = `
-.cl-page {
+.ce-page {
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -110,11 +110,11 @@ window.__ModuleLoader__.load({
   font-size: 14px;
   line-height: 22px;
 }
-.cl-header { display: flex; flex-direction: column; gap: 6px; }
-.cl-title { margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; }
-.cl-intro { margin: 0; color: var(--dsw-alias-label-secondary); }
-.cl-list { display: flex; flex-direction: column; gap: 12px; }
-.cl-card {
+.ce-header { display: flex; flex-direction: column; gap: 6px; }
+.ce-title { margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; }
+.ce-intro { margin: 0; color: var(--dsw-alias-label-secondary); }
+.ce-list { display: flex; flex-direction: column; gap: 12px; }
+.ce-card {
   box-sizing: border-box;
   display: flex;
   align-items: flex-start;
@@ -125,10 +125,10 @@ window.__ModuleLoader__.load({
   border-radius: var(--dsw-radius-xl, 12px);
   background: var(--dsw-alias-bg-layer-1, transparent);
 }
-.cl-card-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
-.cl-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.cl-card-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 22px; }
-.cl-badge {
+.ce-card-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.ce-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ce-card-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 22px; }
+.ce-badge {
   display: inline-flex;
   align-items: center;
   height: 20px;
@@ -140,23 +140,23 @@ window.__ModuleLoader__.load({
   line-height: 18px;
   white-space: nowrap;
 }
-.cl-card-desc { margin: 0; color: var(--dsw-alias-label-primary); }
-.cl-card-meta { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
-.cl-link { color: var(--dsw-alias-brand-text, var(--dsw-alias-brand-primary)); text-decoration: none; }
-.cl-link:hover { text-decoration: underline; }
-.cl-link:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; border-radius: 2px; }
-.cl-card-req { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
-.cl-status { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
-.cl-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-label-quaternary, #8a8a8a); }
-.cl-status-ok .cl-dot { background: var(--dsw-alias-state-success-primary, #22946e); }
-.cl-status-busy .cl-dot, .cl-status-warn .cl-dot { background: var(--dsw-alias-state-warning-primary, #c98a1b); }
-.cl-status-bad .cl-dot { background: var(--dsw-alias-state-error-primary, #c94a4a); }
-.cl-status-bad .cl-status-text { color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); }
-.cl-status-text { min-width: 0; overflow-wrap: anywhere; }
-.cl-card-detail { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-.cl-warnings { margin: 0; padding-left: 18px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
-.cl-actions { display: flex; gap: 8px; margin-top: 2px; }
-.cl-button {
+.ce-card-desc { margin: 0; color: var(--dsw-alias-label-primary); }
+.ce-card-meta { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.ce-link { color: var(--dsw-alias-brand-text, var(--dsw-alias-brand-primary)); text-decoration: none; }
+.ce-link:hover { text-decoration: underline; }
+.ce-link:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; border-radius: 2px; }
+.ce-card-req { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.ce-status { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.ce-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-label-quaternary, #8a8a8a); }
+.ce-status-ok .ce-dot { background: var(--dsw-alias-state-success-primary, #22946e); }
+.ce-status-busy .ce-dot, .ce-status-warn .ce-dot { background: var(--dsw-alias-state-warning-primary, #c98a1b); }
+.ce-status-bad .ce-dot { background: var(--dsw-alias-state-error-primary, #c94a4a); }
+.ce-status-bad .ce-status-text { color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); }
+.ce-status-text { min-width: 0; overflow-wrap: anywhere; }
+.ce-card-detail { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.ce-warnings { margin: 0; padding-left: 18px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.ce-actions { display: flex; gap: 8px; margin-top: 2px; }
+.ce-button {
   box-sizing: border-box;
   height: 30px;
   padding: 0 12px;
@@ -170,13 +170,13 @@ window.__ModuleLoader__.load({
   cursor: pointer;
   white-space: nowrap;
 }
-.cl-button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
-.cl-button:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
-.cl-button:disabled { opacity: .5; cursor: default; }
-.cl-root { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
-.cl-root-label { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; line-height: 18px; }
-.cl-root-row { display: flex; gap: 8px; align-items: center; }
-.cl-input {
+.ce-button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.ce-button:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+.ce-button:disabled { opacity: .5; cursor: default; }
+.ce-root { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+.ce-root-label { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; line-height: 18px; }
+.ce-root-row { display: flex; gap: 8px; align-items: center; }
+.ce-input {
   box-sizing: border-box;
   flex: 1;
   min-width: 0;
@@ -190,13 +190,13 @@ window.__ModuleLoader__.load({
   font-size: 12px;
   line-height: 18px;
 }
-.cl-input::placeholder { color: var(--dsw-alias-label-quaternary); }
-.cl-input:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
-.cl-input:disabled { opacity: .6; }
-.cl-hint { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-.cl-saved { margin: 0; color: var(--dsw-alias-state-success-primary, #22946e); font-size: 12px; line-height: 18px; }
-.cl-error-inline { margin: 0; color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); font-size: 12px; line-height: 18px; }
-.cl-switch {
+.ce-input::placeholder { color: var(--dsw-alias-label-quaternary); }
+.ce-input:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
+.ce-input:disabled { opacity: .6; }
+.ce-hint { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.ce-saved { margin: 0; color: var(--dsw-alias-state-success-primary, #22946e); font-size: 12px; line-height: 18px; }
+.ce-error-inline { margin: 0; color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); font-size: 12px; line-height: 18px; }
+.ce-switch {
   position: relative;
   flex: none;
   box-sizing: border-box;
@@ -210,10 +210,10 @@ window.__ModuleLoader__.load({
   cursor: pointer;
   transition: background-color .15s ease;
 }
-.cl-switch[aria-checked='true'] { background: var(--dsw-alias-brand-primary, #4d6bfe); }
-.cl-switch:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
-.cl-switch:disabled { opacity: .65; cursor: default; }
-.cl-switch-thumb {
+.ce-switch[aria-checked='true'] { background: var(--dsw-alias-brand-primary, #4d6bfe); }
+.ce-switch:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+.ce-switch:disabled { opacity: .65; cursor: default; }
+.ce-switch-thumb {
   position: absolute;
   top: 3px;
   left: 3px;
@@ -224,8 +224,8 @@ window.__ModuleLoader__.load({
   box-shadow: 0 1px 2px rgba(0, 0, 0, .25);
   transition: transform .15s ease;
 }
-.cl-switch[aria-checked='true'] .cl-switch-thumb { transform: translateX(16px); }
-.cl-banner {
+.ce-switch[aria-checked='true'] .ce-switch-thumb { transform: translateX(16px); }
+.ce-banner {
   box-sizing: border-box;
   display: flex;
   gap: 8px;
@@ -238,23 +238,23 @@ window.__ModuleLoader__.load({
   line-height: 18px;
   overflow-wrap: anywhere;
 }
-.cl-loading { margin: 0; color: var(--dsw-alias-label-secondary); }
-.cl-empty { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: .5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border)); border-radius: var(--dsw-radius-xl, 12px); }
-.cl-empty-title { margin: 0; font-weight: 600; }
-.cl-empty-body { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
-.cl-problems { display: flex; flex-direction: column; gap: 6px; }
-.cl-problems-title { margin: 0; color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); font-size: 12px; font-weight: 600; line-height: 18px; }
-.cl-problems-list { margin: 0; padding-left: 18px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-.cl-footnote { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
-.cl-footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ce-loading { margin: 0; color: var(--dsw-alias-label-secondary); }
+.ce-empty { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: .5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border)); border-radius: var(--dsw-radius-xl, 12px); }
+.ce-empty-title { margin: 0; font-weight: 600; }
+.ce-empty-body { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+.ce-problems { display: flex; flex-direction: column; gap: 6px; }
+.ce-problems-title { margin: 0; color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); font-size: 12px; font-weight: 600; line-height: 18px; }
+.ce-problems-list { margin: 0; padding-left: 18px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.ce-footnote { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.ce-footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 @media (max-width: 520px) {
-  .cl-card { padding: 14px; gap: 12px; }
-  .cl-root-row { flex-wrap: wrap; }
+  .ce-card { padding: 14px; gap: 12px; }
+  .ce-root-row { flex-wrap: wrap; }
 }
 `
 
     function createNavIcon(React) {
-      return function ContextLightenNavIcon(props) {
+      return function ContextEnhanceNavIcon(props) {
         const size = props && Number.isFinite(props.size) && props.size > 0 ? props.size : 16
         return h('svg', {
           width: size,
@@ -299,7 +299,7 @@ window.__ModuleLoader__.load({
         return t('error.save', { message: error && error.message ? error.message : String(error) })
       }
 
-      return function ContextLightenSettings() {
+      return function ContextEnhanceSettings() {
         const localeSnapshot = React.useSyncExternalStore(
           callback => locale.subscribe(callback),
           () => locale.getSnapshot(),
@@ -314,7 +314,7 @@ window.__ModuleLoader__.load({
         const [drafts, setDrafts] = React.useState({})
         const [notice, setNotice] = React.useState(null)
         const requestSeq = React.useRef(0)
-        const apiBase = React.useRef(routeBase() + '/api/context-lighten')
+        const apiBase = React.useRef(routeBase() + '/api/context-enhance')
 
         async function request(path, init) {
           let response
@@ -466,13 +466,13 @@ window.__ModuleLoader__.load({
           const busy = busyId === provider.id
           const locked = busyId !== null
           const draft = drafts[provider.id] ?? ''
-          return h('div', { className: 'cl-root', key: 'root' }, [
-            h('label', { key: 'label', className: 'cl-root-label', htmlFor: 'cl-root-' + provider.id }, t('root.label')),
-            h('div', { key: 'row', className: 'cl-root-row' }, [
+          return h('div', { className: 'ce-root', key: 'root' }, [
+            h('label', { key: 'label', className: 'ce-root-label', htmlFor: 'ce-root-' + provider.id }, t('root.label')),
+            h('div', { key: 'row', className: 'ce-root-row' }, [
               h('input', {
                 key: 'input',
-                id: 'cl-root-' + provider.id,
-                className: 'cl-input',
+                id: 'ce-root-' + provider.id,
+                className: 'ce-input',
                 type: 'text',
                 spellCheck: false,
                 autoComplete: 'off',
@@ -492,14 +492,14 @@ window.__ModuleLoader__.load({
               h('button', {
                 key: 'save',
                 type: 'button',
-                className: 'cl-button',
+                className: 'ce-button',
                 disabled: locked || busy || draft.trim() === (provider.root || ''),
                 onClick: () => { void saveRoot(provider) },
               }, busy ? t('action.saving') : t('root.save')),
             ]),
-            provider.rootError ? h('p', { key: 'err', className: 'cl-error-inline' }, t('root.invalid')) : null,
-            h('p', { key: 'hint', className: 'cl-hint' }, t('root.hint', { cwd: state ? state.defaultCwd : '' })),
-            notice && notice.id === provider.id ? h('p', { key: 'saved', className: 'cl-saved', role: 'status' }, notice.text) : null,
+            provider.rootError ? h('p', { key: 'err', className: 'ce-error-inline' }, t('root.invalid')) : null,
+            h('p', { key: 'hint', className: 'ce-hint' }, t('root.hint', { cwd: state ? state.defaultCwd : '' })),
+            notice && notice.id === provider.id ? h('p', { key: 'saved', className: 'ce-saved', role: 'status' }, notice.text) : null,
           ])
         }
 
@@ -515,7 +515,7 @@ window.__ModuleLoader__.load({
           if (provider.homepage) {
             meta.push(h('a', {
               key: 'link',
-              className: 'cl-link',
+              className: 'ce-link',
               href: provider.homepage,
               target: '_blank',
               rel: 'noopener noreferrer',
@@ -526,34 +526,34 @@ window.__ModuleLoader__.load({
           }
 
           const body = [
-            h('div', { key: 'head', className: 'cl-card-head' }, [
-              h('h3', { key: 'title', id: 'cl-title-' + provider.id, className: 'cl-card-title' }, name),
-              h('span', { key: 'mcp', className: 'cl-badge' }, 'MCP'),
-              h('span', { key: 'skills', className: 'cl-badge' }, t('badge.skills', { count: provider.skills.length })),
+            h('div', { key: 'head', className: 'ce-card-head' }, [
+              h('h3', { key: 'title', id: 'ce-title-' + provider.id, className: 'ce-card-title' }, name),
+              h('span', { key: 'mcp', className: 'ce-badge' }, 'MCP'),
+              h('span', { key: 'skills', className: 'ce-badge' }, t('badge.skills', { count: provider.skills.length })),
             ]),
-            h('p', { key: 'desc', className: 'cl-card-desc' }, description),
+            h('p', { key: 'desc', className: 'ce-card-desc' }, description),
           ]
-          if (meta.length > 0) body.push(h('p', { key: 'meta', className: 'cl-card-meta' }, meta))
-          if (requirements !== '') body.push(h('p', { key: 'req', className: 'cl-card-req' }, requirements))
-          body.push(h('div', { key: 'status', className: 'cl-status cl-status-' + info.tone, role: 'status' }, [
-            h('span', { key: 'dot', className: 'cl-dot', 'aria-hidden': true }),
-            h('span', { key: 'text', className: 'cl-status-text' }, provider.enabled ? info.text : t('status.off')),
+          if (meta.length > 0) body.push(h('p', { key: 'meta', className: 'ce-card-meta' }, meta))
+          if (requirements !== '') body.push(h('p', { key: 'req', className: 'ce-card-req' }, requirements))
+          body.push(h('div', { key: 'status', className: 'ce-status ce-status-' + info.tone, role: 'status' }, [
+            h('span', { key: 'dot', className: 'ce-dot', 'aria-hidden': true }),
+            h('span', { key: 'text', className: 'ce-status-text' }, provider.enabled ? info.text : t('status.off')),
           ]))
           if (info.detail !== null && info.detail !== undefined) {
-            body.push(h('p', { key: 'detail', className: 'cl-card-detail' }, info.detail))
+            body.push(h('p', { key: 'detail', className: 'ce-card-detail' }, info.detail))
           }
           if (provider.enabled) {
-            body.push(h('p', { key: 'skillsState', className: 'cl-card-detail' }, t('skills.loaded', { count: provider.skills.length })))
+            body.push(h('p', { key: 'skillsState', className: 'ce-card-detail' }, t('skills.loaded', { count: provider.skills.length })))
           }
           if (provider.warnings && provider.warnings.length > 0) {
-            body.push(h('ul', { key: 'warnings', className: 'cl-warnings' }, provider.warnings.map((warning, index) => h('li', { key: index }, warning))))
+            body.push(h('ul', { key: 'warnings', className: 'ce-warnings' }, provider.warnings.map((warning, index) => h('li', { key: index }, warning))))
           }
           if (canRetry) {
-            body.push(h('div', { key: 'actions', className: 'cl-actions' }, [
+            body.push(h('div', { key: 'actions', className: 'ce-actions' }, [
               h('button', {
                 key: 'retry',
                 type: 'button',
-                className: 'cl-button',
+                className: 'ce-button',
                 disabled: locked,
                 onClick: () => { void retry(provider) },
               }, busy ? t('action.saving') : t('action.retry')),
@@ -563,85 +563,85 @@ window.__ModuleLoader__.load({
 
           return h('section', {
             key: provider.id,
-            className: 'cl-card',
+            className: 'ce-card',
             'data-provider': provider.id,
             'data-phase': provider.phase,
-            'aria-labelledby': 'cl-title-' + provider.id,
+            'aria-labelledby': 'ce-title-' + provider.id,
           }, [
-            h('div', { key: 'body', className: 'cl-card-body' }, body),
+            h('div', { key: 'body', className: 'ce-card-body' }, body),
             h('button', {
               key: 'switch',
               type: 'button',
               role: 'switch',
-              className: 'cl-switch',
+              className: 'ce-switch',
               'aria-checked': provider.enabled,
               'aria-label': provider.enabled ? t('action.disable', { name }) : t('action.enable', { name }),
               'aria-busy': busy || undefined,
               disabled: locked,
               onClick: () => { void toggle(provider) },
-            }, h('span', { key: 'thumb', className: 'cl-switch-thumb', 'aria-hidden': true })),
+            }, h('span', { key: 'thumb', className: 'ce-switch-thumb', 'aria-hidden': true })),
           ])
         }
 
         const children = []
-        children.push(h('header', { key: 'header', className: 'cl-header' }, [
-          h('h2', { key: 'title', className: 'cl-title' }, t('page.title')),
-          h('p', { key: 'intro', className: 'cl-intro' }, t('page.intro')),
+        children.push(h('header', { key: 'header', className: 'ce-header' }, [
+          h('h2', { key: 'title', className: 'ce-title' }, t('page.title')),
+          h('p', { key: 'intro', className: 'ce-intro' }, t('page.intro')),
         ]))
 
         const banner = actionError || loadError
         if (banner) {
-          children.push(h('div', { key: 'banner', className: 'cl-banner', role: 'alert' }, banner))
+          children.push(h('div', { key: 'banner', className: 'ce-banner', role: 'alert' }, banner))
         }
 
         if (state === null) {
-          if (!loadError) children.push(h('p', { key: 'loading', className: 'cl-loading' }, t('page.loading')))
+          if (!loadError) children.push(h('p', { key: 'loading', className: 'ce-loading' }, t('page.loading')))
         } else {
           if (state.problems && state.problems.length > 0) {
-            children.push(h('div', { key: 'problems', className: 'cl-problems' }, [
-              h('p', { key: 't', className: 'cl-problems-title' }, t('problems.title')),
-              h('ul', { key: 'list', className: 'cl-problems-list' },
+            children.push(h('div', { key: 'problems', className: 'ce-problems' }, [
+              h('p', { key: 't', className: 'ce-problems-title' }, t('problems.title')),
+              h('ul', { key: 'list', className: 'ce-problems-list' },
                 state.problems.map((problem, index) => h('li', { key: index }, problem.id + ': ' + problem.message))),
             ]))
           }
           if (state.providers.length === 0) {
-            children.push(h('div', { key: 'empty', className: 'cl-empty' }, [
-              h('p', { key: 't', className: 'cl-empty-title' }, t('empty.title')),
-              h('p', { key: 'b', className: 'cl-empty-body' }, t('empty.body')),
+            children.push(h('div', { key: 'empty', className: 'ce-empty' }, [
+              h('p', { key: 't', className: 'ce-empty-title' }, t('empty.title')),
+              h('p', { key: 'b', className: 'ce-empty-body' }, t('empty.body')),
             ]))
           } else {
-            children.push(h('div', { key: 'list', className: 'cl-list', role: 'group', 'aria-label': t('a11y.page') },
+            children.push(h('div', { key: 'list', className: 'ce-list', role: 'group', 'aria-label': t('a11y.page') },
               state.providers.map(provider => renderProvider(provider))))
           }
           if (state.settingsWritable === false) {
-            children.push(h('p', { key: 'unwritable', className: 'cl-banner cl-banner-error' }, t('settings.unavailable')))
+            children.push(h('p', { key: 'unwritable', className: 'ce-banner ce-banner-error' }, t('settings.unavailable')))
           }
-          children.push(h('p', { key: 'note', className: 'cl-footnote' }, t('page.note')))
-          children.push(h('div', { key: 'footer', className: 'cl-footer' }, [
-            h('p', { key: 'version', className: 'cl-footnote' }, t('footer.version', { version: state.version })),
+          children.push(h('p', { key: 'note', className: 'ce-footnote' }, t('page.note')))
+          children.push(h('div', { key: 'footer', className: 'ce-footer' }, [
+            h('p', { key: 'version', className: 'ce-footnote' }, t('footer.version', { version: state.version })),
           ]))
         }
 
-        return h('div', { className: 'cl-page' }, children)
+        return h('div', { className: 'ce-page' }, children)
       }
     }
 
     function mountStyle(css) {
       const style = document.createElement('style')
-      style.dataset.contextLighten = 'page'
+      style.dataset.contextEnhance = 'page'
       style.textContent = css
       document.head.appendChild(style)
       return () => { style.remove() }
     }
 
     return {
-      name: 'dsh-context-lighten',
+      name: 'dsh-context-enhance',
       inject: ['slots', 'locale'],
       apply(ctx) {
         const locale = ctx.locale
         const slots = ctx.slots
-        ctx.effect(() => locale.register(NS, { zh: ZH, en: EN }), 'context-lighten: dictionaries')
-        ctx.effect(() => mountStyle(STYLES), 'context-lighten: styles')
+        ctx.effect(() => locale.register(NS, { zh: ZH, en: EN }), 'context-enhance: dictionaries')
+        ctx.effect(() => mountStyle(STYLES), 'context-enhance: styles')
         const t = locale.bind(NS)
         const Page = createSettingsPage({ locale, t })
         const NavIcon = createNavIcon(React)
@@ -659,7 +659,7 @@ window.__ModuleLoader__.load({
           name: 'settings.section.icon',
           id: ENTRY_ID,
           order: 45,
-        }, NavIcon)), 'context-lighten: settings icon')
+        }, NavIcon)), 'context-enhance: settings icon')
       },
     }
   },

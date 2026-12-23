@@ -29,7 +29,7 @@ export function buildSkillRegistration(provider, skill, serverName) {
     description: skill.description,
     content,
     source: 'bundled',
-    provider: 'context-lighten',
+    provider: 'context-enhance',
     invocation: { modelInvocable: true, userInvocable: true },
     path: skill.file,
     resourceBase: { kind: 'directory', path: skill.dir },

@@ -80,7 +80,7 @@ function createEnv({ serverList = [], externalTools = [], settingsAvailable = tr
   if (settingsAvailable) {
     env.settings = {
       async update(ns, patch) {
-        assert.equal(ns, 'dsh-context-lighten')
+        assert.equal(ns, 'dsh-context-enhance')
         for (const [id, value] of Object.entries(patch.enabled ?? {})) {
           configState.enabled[id] = value
           writes.push(['enabled', id, value])
@@ -179,8 +179,8 @@ test('a retained record for a removed server is not mistaken for a reusable exte
   const state = await env.hub.setEnabled('codegraph', true)
   const view = state.providers.find(provider => provider.id === 'codegraph')
   assert.equal(view.mcpSource, 'hub')
-  assert.equal(view.serverName, 'codegraph-lighten')
-  assert.equal(env.registered.has('codegraph-lighten'), true)
+  assert.equal(view.serverName, 'codegraph-enhance')
+  assert.equal(env.registered.has('codegraph-enhance'), true)
   await env.dispose()
 })
 
@@ -189,15 +189,15 @@ test('a disabled external row keeps its preferred name, so the hub uses a fallba
   env.hub.start()
   const state = await env.hub.setEnabled('codegraph', true)
   const view = state.providers.find(provider => provider.id === 'codegraph')
-  assert.equal(view.serverName, 'codegraph-lighten')
-  assert.equal(env.registered.has('codegraph-lighten'), true)
-  assert.match(env.skills.get('codegraph-explore').content, /mcp__codegraph-lighten__codegraph_explore/)
+  assert.equal(view.serverName, 'codegraph-enhance')
+  assert.equal(env.registered.has('codegraph-enhance'), true)
+  assert.match(env.skills.get('codegraph-explore').content, /mcp__codegraph-enhance__codegraph_explore/)
   await env.dispose()
 })
 
 test('sidegraph takes the configured repository directory as cwd and re-registers when it changes', async () => {
-  const dirA = mkdtempSync(join(tmpdir(), 'context-lighten-a-'))
-  const dirB = mkdtempSync(join(tmpdir(), 'context-lighten-b-'))
+  const dirA = mkdtempSync(join(tmpdir(), 'context-enhance-a-'))
+  const dirB = mkdtempSync(join(tmpdir(), 'context-enhance-b-'))
   const env = createEnv()
   try {
     env.hub.start()

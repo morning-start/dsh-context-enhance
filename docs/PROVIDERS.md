@@ -56,7 +56,7 @@ providers/
 - 技能正文里的 `{{tool:<MCP 原始工具名>}}` 在注册时替换成
   `mcp__<实际 serverName>__<原始工具名>`。例如：
   `Call \`{{tool:codegraph_explore}}\`` → `Call \`mcp__codegraph__codegraph_explore\``。
-- 每个技能注册为 `source: "bundled"`、`provider: "context-lighten"`、模型与用户都可调用，
+- 每个技能注册为 `source: "bundled"`、`provider: "context-enhance"`、模型与用户都可调用，
   `resourceBase` 指向其技能目录（模型会被告知相对路径以该目录为基准解析）。
 
 ## 最小示例
@@ -118,7 +118,7 @@ Call `{{tool:search}}` before grep or read. ...
 
 1. 把目录放到 `providers/<id>/`，`provider.json` 必须是合法 JSON，`id` 与文件夹名相同。
 2. 运行 `node scripts/check.mjs`（或 `npm run check`）做静态校验；`node --test` 跑单元测试。
-3. 重新加载插件（本地链接开发时在插件管理里重新启用，或重启 DSH），打开 **设置 → 上下文减负**。
+3. 重新加载插件（本地链接开发时在插件管理里重新启用，或重启 DSH），打开 **设置 → 上下文增强**。
    新卡片会自动出现，无需编辑 Client。
 4. 若清单有误，该 Provider 不会让插件崩溃：设置页顶部「以下 Provider 定义未能加载」会列出
    `id + 原因`，其它 Provider 照常工作。修正后重载插件。
@@ -129,5 +129,5 @@ Call `{{tool:search}}` before grep or read. ...
 - Provider 必须自带技能目录里至少一个 SKILL.md 才能声明 `skills`；不写 `skills` 就是纯 MCP。
 - `needsRoot` 只对 `stdio` 生效。
 - MCP 条目优先选「已被同名外部服务占用且启用」的复用路径；如果首选名被一个**禁用**的配置行占用，
-  插件会以 `<serverName>-lighten`（必要时 `-lighten2`…）注册自己的服务，并把实际名字替换进技能
+  插件会以 `<serverName>-enhance`（必要时 `-enhance2`…）注册自己的服务，并把实际名字替换进技能
   的工具占位符。因此技能永远不要写死 `mcp__xxx__`，应使用 `{{tool:xxx}}`。

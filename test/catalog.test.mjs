@@ -31,7 +31,7 @@ test('tool placeholders and the sidegraph runtime note are resolved against the 
   const built = buildSkillRegistration(codegraph, codegraph.skills[0], 'other-name')
   assert.match(built.content, /mcp__other-name__codegraph_explore/)
   assert.doesNotMatch(built.content, /\{\{tool:/)
-  assert.equal(built.provider, 'context-lighten')
+  assert.equal(built.provider, 'context-enhance')
   assert.equal(built.source, 'bundled')
 
   const sidegraph = providers.find(provider => provider.id === 'sidegraph')
@@ -43,7 +43,7 @@ test('tool placeholders and the sidegraph runtime note are resolved against the 
 })
 
 test('a broken provider is reported and skipped without dropping the good one', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'context-lighten-catalog-'))
+  const dir = mkdtempSync(join(tmpdir(), 'context-enhance-catalog-'))
   try {
     mkdirSync(join(dir, 'providers', 'good', 'skills', 'explore'), { recursive: true })
     writeFileSync(join(dir, 'providers', 'good', 'provider.json'), JSON.stringify({

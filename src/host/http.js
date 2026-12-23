@@ -9,7 +9,7 @@
  */
 import { HubError } from './hub.js'
 
-export const API_PREFIX = '/api/context-lighten'
+export const API_PREFIX = '/api/context-enhance'
 const MAX_BODY_BYTES = 64 * 1024
 
 function sendJson(res, status, payload, extraHeaders = {}) {
@@ -133,6 +133,6 @@ export function registerHttpApi(ctx, hub) {
       path: API_PREFIX,
       auth: 'required',
       handler: (req, res) => handleApiRequest(req, res, hub),
-    }), 'context-lighten: api route')
+    }), 'context-enhance: api route')
   })
 }

@@ -1,8 +1,8 @@
 {
-  "name": "@morning-start/dsh-context-lighten",
+  "name": "@morning-start/dsh-context-enhance",
   "version": "0.1.0",
   "type": "module",
-  "description": "Choose which context projects (CodeGraph, Sidegraph, and more) are active from Settings > Context lighten; each switch turns that project's MCP server and skills on or off together.",
+  "description": "Choose which context projects (CodeGraph, Sidegraph, and more) are active from Settings > Context enhance; each switch turns that project's MCP server and skills on or off together.",
   "license": "MIT",
   "author": "morning-start",
   "icon": "./icon.svg",

@@ -91,7 +91,7 @@ for (const lang of ['en', 'zh']) {
 
 // cordis patch row id / name
 const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
-if (!patch.includes('id: dsh-context-lighten')) fail('cordis.patch.yml does not declare id: dsh-context-lighten')
+if (!patch.includes('id: dsh-context-enhance')) fail('cordis.patch.yml does not declare id: dsh-context-enhance')
 if (!patch.includes(pkg.name)) fail('cordis.patch.yml does not reference the package name')
 
 // Market metadata mirrors the package description in both languages.

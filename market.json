@@ -1,7 +1,7 @@
 {
   "category": "dev",
   "description": {
-    "en": "Choose which context projects (CodeGraph, Sidegraph, and more) are active from Settings > Context lighten; each switch turns that project's MCP server and skills on or off together.",
-    "zh": "在「设置 → 上下文减负」按需开启 CodeGraph、Sidegraph 等上下文增强项目：勾选后同时启用该项目的 MCP 工具与技能，关闭即卸载。"
+    "en": "Choose which context projects (CodeGraph, Sidegraph, and more) are active from Settings > Context enhance; each switch turns that project's MCP server and skills on or off together.",
+    "zh": "在「设置 → 上下文增强」按需开启 CodeGraph、Sidegraph 等上下文增强项目：勾选后同时启用该项目的 MCP 工具与技能，关闭即卸载。"
   }
 }
