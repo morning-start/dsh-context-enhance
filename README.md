@@ -1,127 +1,177 @@
 # @morning-start/dsh-context-lighten
 
-Context Lighten placeholder scaffold: a plugin intended to lighten the context load of DeepSeek Harness sessions. Capabilities and entry point are to be defined.
+DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph、Sidegraph 这类
+"给会话补上下文"的项目做成可勾选的 Provider：**打开开关同时接入该项目的 MCP 服务与技能，
+关闭即卸载**。后续要接入同类项目，只需在 `providers/` 下加一个文件夹，不用改插件代码。
 
-Generated from the `@morning-start/dsh-plugin-creator` bundle template.
+- 设置页：**设置 → 上下文减负**（Settings → Context lighten）
+- 内置 Provider：`CodeGraph`、`Sidegraph`
+- 配置持久化：当前 profile 的 Cordis patch（`enabled` / `roots`）
 
-## What it adds
+## 功能
 
-One Host plugin row (`dsh-context-lighten`) that registers nothing yet.
+- **按项目开关**：每个 Provider 一张卡片，一个开关控制它的 MCP 服务 + 技能组。
+- **即时生效**：开关写入插件的 volatile Config，不重载插件；Host 收到
+  `loader/volatile-update` 后对账，调用 `ctx.mcpManager.register()` /
+  `ctx.skills.register()` 或对应的 disposer。
+- **状态可见**：连接中 / 已连接（工具数）/ 重连中 / 失败原因；失败可点「重试连接」。
+- **复用已有 MCP**：如果当前 profile 已配置了同名的 MCP 服务（例如 `codegraph install`
+  写进 `~/.dsh/cordis.patch.yml` 的独立 `@deepseek-ai/dsh-mcp-client` 行），开启对应 Provider
+  时直接复用，不再起第二个进程，也不会改用户自己的配置行；关闭只卸载本插件注册的技能。
+  识别范围包括 mcpManager 管理的条目（含其禁用/移除状态）和独立的 mcp-client 行
+  （以已注册的 `mcp__<name>__*` 工具为证据）。
+- **目录数据驱动**：Provider 名称、描述、MCP 启动方式、技能目录都在
+  `providers/<id>/provider.json`；见 [docs/PROVIDERS.md](docs/PROVIDERS.md)。
+- **中英双语**：插件元数据、设置页界面与 Provider 描述均有 `en` / `zh`。
 
-## Checks
+## 内置 Provider
 
-`checks.json` ships with this project so the rules it should not have to rediscover are already declared: relative documentation links resolve, the locale files carry the same keys, the entry and patch exist, every file in the tree is inside `package.json` `files`, and `tools/index.js` is still a module of its own rather than a barrel that a running host cannot follow.
+| Provider | MCP 启动方式（上游） | 技能 | 前置条件 |
+|---|---|---|---|
+| **CodeGraph** 1.6.7 | `codegraph serve --mcp`（stdio） | 1 个：`codegraph-explore` | PATH 中有 `codegraph`（`npm i -g @colbymchenry/codegraph`）；目标仓库已 `codegraph init` |
+| **Sidegraph** 0.41.0 | `uvx --from sidegraph==0.41.0 --python 3.13 sidegraph-mcp --repo-root`（stdio） | 14 个：`sidegraph-explain-why`、`sidegraph-record-decision` 等 | `uv/uvx` 与 git；在设置卡片填写**仓库目录**；首次启动会拉取依赖 |
 
-Run them with the `dsh_project_check` tool (it is mounted in DSH mode), or with the same check from the toolkit's own script:
+清单与文案见 [providers/codegraph/provider.json](providers/codegraph/provider.json) 和
+[providers/sidegraph/provider.json](providers/sidegraph/provider.json)。
 
-```
-node <toolkit>/scripts/check-project.mjs .
-```
+**关于"技能"来源**
 
-`<toolkit>` is wherever `@morning-start/dsh-plugin-creator` lives: the checkout you generated from, or `<profile>/node_modules/@morning-start/dsh-plugin-creator` when it is installed as a bundle. The script ships inside the package, so either works. Without the tool and without the script, nothing enforces `checks.json` — the file alone does not run itself.
+- Sidegraph 上游自带 14 个技能，本插件原样内置（`providers/sidegraph/skills/`），注册时加
+  `sidegraph-` 前缀并前置一段 DSH 运行说明（工具名映射为 `mcp__<server>__<tool>`，没有
+  Claude Code / Codex hooks，`/sidegraph:<name>` 对应 DSH 技能 `sidegraph-<name>`）。
+- CodeGraph 上游只提供 MCP 服务器说明（其安装器把它写进 `AGENTS.md`），没有面向终端用户的
+  Skill 文件。本插件提供 `codegraph-explore` 技能：内容按上游 MCP 说明整理，调用实际注册的
+  `mcp__<server>__codegraph_explore`，不包含自动索引行为。
+- 因此这里的"技能"不是把 Claude Code 插件原封不动搬过来：**只绑定 MCP 工具 + 技能文本**，
+  不安装任何宿主的 hooks / slash 命令 / 自动注入。
 
-Add your own rules as the project grows — architecture boundaries are the usual next one; the rule reference is `@morning-start/dsh-plugin-creator`'s `docs/CHECKS.md`.
+## 使用
 
-## Install
+1. 安装插件（见下文「安装与开发」），打开 **设置 → 上下文减负**。
+2. 在卡片上打开开关。Host 随即注册该项目的 MCP 服务与技能；状态行会从「正在连接 MCP…」
+   变为「MCP 已连接 · N 个工具」。
+3. Sidegraph 卡片上的**仓库目录**是绝对路径，留空则用 DSH 启动目录（页面会显示实际值）。
+   Sidegraph 的 MCP 进程锚定在一个仓库上，**一次注册只服务一个仓库**；改目录并保存后，
+   已开启的 Sidegraph 会自动用新目录重连。
+4. 关闭开关：该 Provider 的 MCP 服务与技能立即卸载。**已在新请求里生效**；已加载到模型
+   上下文里的旧技能文本会随会话历史保留，直到下一轮或压缩。
+5. 如果 MCP 报错（例如首次 `uvx` 下载太慢 / CLI 不在 PATH），修正后点「重试连接」，或关闭再开启。
 
-**This bundle is under development, so it goes into a sandbox first.** Installing a
-local bundle into the environment you actually work in risks a host that boots with a
-broken composition; a sandbox makes that cost nothing.
+也可以在配置里直接写（一般不需要，设置页会自动保存）：
 
-With `@morning-start/dsh-plugin-creator` installed, ask the agent in DSH mode to:
-
-```
-dsh_sandbox { action: 'create', name: 'dev', plugin: '<this directory>' }
-dsh_sandbox { action: 'start', name: 'dev' }
-```
-
-Then add a model once in the page (Settings → Models); the sandbox keeps it, so later
-runs are just `start dev`.
-
-Installing into the current environment is a deliberate step, not the default:
-
-- publish it and install by registry spec, or
-- the user explicitly decides to link it here, and sets `DSH_ALLOW_LOCAL_PLUGIN_INSTALL=1`
-  for the host before restarting (the install guard in `@morning-start/dsh-plugin-creator` refuses a
-  local bundle install otherwise).
-
-A local directory install links this checkout, so later edits are picked up without
-reinstalling — **with one exception that costs hours if you do not know it.** The link
-resolves through the profile's `node_modules`, and the host's HMR deliberately does not
-watch `node_modules`. Editing a function body is safe. Changing what a module *imports
-or re-exports* is not: if you split `tools/index.js` into a barrel plus child modules, an
-already-running host keeps the bindings it evaluated earlier, and your tools stop
-appearing with no error anywhere. The fix is always the same — restart the host, or
-check a fresh instance in a sandbox first. The `tools:module-shape` rule in
-`checks.json` reports that barrel shape when it appears.
-
-## Verify
-
-1. `dsh --profile <profile> --dump-config` shows the `dsh-context-lighten` row.
-2. The capability is actually there: the row is active and the plugin loads without a diagnostic (nothing is user-visible yet)
-
-If a capability that used to work has gone missing, suspect a stale module generation
-before suspecting the code: restart the host, then re-check. Verify structure changes in
-a sandbox (`dsh_sandbox`) — it starts a new process, so an old binding set cannot hide
-there.
-
-## Releasing
-
-The flow is fixed, and the workflow that implements it ships in this project:
-
-1. **Move the version** in `package.json` — with `@morning-start/dsh-plugin-creator` installed,
-   `dsh_plugin_release { action: 'version', path: '<this directory>', part: 'patch' }`
-   bumps it and prints the rest, so the JSON shape stays npm's.
-2. **Tag it**: `git tag v<version>`.
-3. **Push**: `git push origin HEAD && git push origin v<version>`.
-4. **CI publishes**: `.github/workflows/release.yml` checks the tag against
-   `package.json`, packs, publishes to npm, and creates the GitHub Release.
-
-Nothing is published from your machine, so there is no `npm publish` to
-misremember and no local build to reproduce.
-
-**The credential is either a token or OIDC.** If the repository has an
-`NPM_TOKEN` secret the workflow uses it; with no secret it exchanges the job's
-OIDC identity for a short-lived credential (trusted publishing), so nothing
-long-lived has to live in the repository. A missing token never skips the
-publish — the step always runs and picks whichever credential exists.
-
-For the tokenless path, one-time setup: npmjs.com → this package → Settings →
-**Trusted Publisher** → GitHub Actions, workflow filename `release.yml`. Until
-that is saved, a tokenless publish **fails to authenticate** rather than
-silently succeeding.
-
-**The very first publish has to be local.** A Trusted Publisher can only be
-configured on a package that already exists, so for a brand-new name this flow
-starts one step earlier — once:
-
-```
-npm login                                            # or NODE_AUTH_TOKEN in the environment
-node <@morning-start/dsh-plugin-creator>/scripts/release.mjs check .
-node <@morning-start/dsh-plugin-creator>/scripts/release.mjs publish . --yes   # no provenance; unavoidable
-# then: npmjs.com -> Settings -> Trusted Publisher, workflow filename release.yml
+```yaml
+- id: dsh-context-lighten
+  name: '@morning-start/dsh-context-lighten'
+  config:
+    enabled:
+      codegraph: true
+      sidegraph: true
+    roots:
+      sidegraph: '/absolute/path/to/your-repo'
 ```
 
-After that, either keep the token (CI uses it every time) or delete it (CI
-switches to OIDC on its own) — both work, and neither can silently skip a
-publish.
-`npm view <name> version` answering means the package exists and you are past the
-bootstrap; a 404 means you have not bootstrapped yet.
+## 添加更多 Provider
 
-`checks.json` guards the pipeline itself (`release:pipeline`): a workflow that
-loses the tag trigger, the version reconciliation, the concurrency group, or
-that starts reading a stored registry token fails the check — so the standard
-cannot quietly erode.
+三步：
 
-## Next steps
+1. 新建 `providers/<id>/provider.json`，填 `name` / `description` / `serverName` /
+   `mcp` / `skills`（可选 `needsRoot`、`requirements`、`skillNote`）。
+2. 把 SKILL.md 放进 `providers/<id>/skills/<name>/`（允许 `resources/`、`scripts/` 等子目录）。
+3. 运行 `npm run check`（或 `node scripts/check.mjs`），重新加载插件即可；设置页会自动出现
+   新卡片，**无需改 Host / Client 代码**。
 
-- Replace the placeholder icon (`icon.svg`). Plugin Manager draws default
-  artwork when the icon is missing or does not decode.
-- Fill in `locale/en.json`'s `meta.description`: it is the text users read in
-  Plugin Manager, and it should say what the plugin does and how to trigger it.
-- Read `market.json`. Its `description.en` is the **first sentence** of the
-  description, because a marketplace line is one sentence — it is what the entry
-  is generated from, and what a maintainer checks the code against.
-- Run the structural check before publishing:
-  `dsh_plugin_check` with this directory, or `node scripts/new-bundle.mjs --help`
-  from the toolkit that generated this bundle.
+字段说明、校验规则与示例见 [docs/PROVIDERS.md](docs/PROVIDERS.md)。
+
+> 发布后的包不会自动热更新：新增 Provider 后要发新版本（或本地链接开发时重新加载插件 /
+> 重启宿主）。Provider 只决定"怎么启动 MCP、附带哪些技能"，不执行任意插件代码。
+
+## 工作方式
+
+```
+index.js                       Host 入口：Config（enabled / roots，volatile）+ 组装
+src/host/catalog.js            读取 providers/*/provider.json 与技能，坏定义进 problems 跳过
+src/host/frontmatter.js        SKILL.md 的轻量 front matter 解析（无运行时依赖）
+src/host/hub.js                对账循环：启停 MCP / 技能、复用外部 MCP、目录变更重连、状态
+src/host/http.js               /api/context-lighten/*：状态、开关、目录、重试（需登录）
+client.js                      设置页：卡片、开关、状态轮询、目录输入、中英文本地化
+providers/                    CodeGraph / Sidegraph 的清单、技能、上游许可证
+scripts/check.mjs              不依赖宿主的静态自检
+test/                          node --test 单元测试
+```
+
+- **配置**：`Config = Schema.object({ enabled: dict(boolean), roots: dict(string) })`，两字段
+  都是 `.volatile()`，由 `dsh-settings` 投影成可写表单；设置页通过 Host 的
+  `ctx.settings.update('dsh-context-lighten', …)` 写入，不直接改 profile 文件。
+- **MCP**：stdio / streamable-http 的字段原样来自 manifest 的 `mcp`，经
+  `ctx.mcpManager.register(name, entry)` 注册；`needsRoot` 的 Provider 在注册时把 `cwd` 设为
+  仓库目录。
+- **技能**：`ctx.skills.register()` 每个技能一条，`{{tool:<raw>}}` 占位符在注册时替换成
+  `mcp__<实际 serverName>__<raw>`；所以即使首选 serverName 被占用而使用备用名，技能里的
+  工具名仍正确。
+- **设置页 API**：`/api/context-lighten/state`（GET）、`/toggle`、`/root`、`/retry`（POST
+  JSON，同源 + 已登录会话）。页面每 1.5 秒轮询一次，仅在有待连接/重连的 Provider 时运行。
+
+## 已知边界
+
+- **Sidegraph 单仓库**：上游 MCP 进程以启动目录为仓库根，不提供按请求传 `repoRoot` 的参数。
+  本插件用一个可配置的 `roots.sidegraph` 解决；要在另一个仓库用 Sidegraph，改目录保存或
+  另外安装。不要指望它自动跟随会话切换。
+- **没有 hooks 自动化**：Claude Code / Codex 的 SessionStart 记忆地图、Stop 捕获提醒、
+  文件读前注入等不在本插件里；Sidegraph 的 27 个 MCP 工具与 14 个技能仍可用，模型需要按技能
+  文本显式调用。`sidegraph-setup` 中依赖宿主 hooks 的步骤请按运行说明忽略。
+- **上游版本是固定的**：`sidegraph==0.41.0`、CodeGraph 1.6.7（测试版本）。升级上游前先在
+  沙盒里改版本实测；技能文本与 MCP 工具可能随上游变化。
+- **cwd 默认值**：未填 `roots` 时 Sidegraph 用 DSH 宿主进程的启动目录，不一定是当前会话
+  工作区；页面占位符显示实际生效值，建议显式填写。
+- **只在本地注册**：不写入用户的 `cordis.patch.yml` 外部 MCP 行、不修改 `~/.dsh/AGENTS.md`、
+  不安装上游 CLI、不运行 `codegraph init` / `sidegraph-init`。索引与 `.sidegraph` 的初始化
+  仍由用户按上游文档完成。
+- **同名外部 MCP 被复用**时，本插件无法停掉外部服务；关闭开关只撤销自己的技能。外部服务
+  被禁用/删除时，下一次对账会自动改注册/启动自己的同名服务（若首选名被占用则用
+  `<name>-lighten` 备用名）。如果外部同名独立行尚未产出任何工具（连接中/失败），工具前缀
+  识别不到它，本插件可能注册失败并显示错误；先让外部行连上或停用它，再点「重试连接」。
+
+## 检查与测试
+
+```bash
+node scripts/check.mjs     # 静态自检：清单、技能、locale、package files 等
+npm test                   # node --test 单元测试（不启动宿主）
+```
+
+在 DSH 里还可以用 `dsh_plugin_check`（插件结构与展示资源）与 `dsh_project_check`
+（`checks.json` 声明的规则）。
+
+## 安装与开发
+
+这是一个**开发中**的本地插件，不要把正在编辑的目录直接装进你日常使用的 DSH profile；先在独立
+沙盒里验证：
+
+```
+dsh_sandbox { action: 'create', name: 'context-lighten-dev', plugin: '<本目录>' }
+dsh_sandbox { action: 'start',  name: 'context-lighten-dev' }
+```
+
+正式使用时：发布为版本后从插件市场安装，或在确认风险后按 DSH 的本地插件安装流程
+（`DSH_ALLOW_LOCAL_PLUGIN_INSTALL=1` + 插件管理里添加本地目录）安装到目标 profile。
+
+## 验证记录（2026-12-23）
+
+隔离沙盒 `dev`（DSH 0.3.0-rc.4，profile `sb-dev`，端口 3100）中用实际宿主验证：
+
+- 插件行激活成功、无激活警告；「设置 → 上下文减负」标签与自定义图标出现，页面渲染正常（中文、浅色）。
+- 开启 CodeGraph：状态「MCP 已连接 · 1 个工具」，技能 `codegraph-explore` 注册成功。
+- 填写 Sidegraph 仓库目录并开启：状态「MCP 已连接 · 27 个工具」，14 个技能注册成功
+  （首次会拉起 `uvx --from sidegraph==0.41.0`；启动日志显示 CodeGraph MCP 正常连上）。
+- 关闭两个开关：状态回到「未开启」，注册被撤销；再次开启 CodeGraph 重新连上。
+- 设置持久化到沙盒 profile 的 `cordis.patch.yml`（`enabled` / `roots`），重启宿主后自动恢复开启状态。
+- 错误路径：相对路径的仓库目录返回 `400 ROOT_NOT_ABSOLUTE`，未知 Provider 返回
+  `404 UNKNOWN_PROVIDER`，均带明确 JSON 错误。
+
+尚未验证（如实说明）：英文界面与深色主题下的观感、模型在一次真实对话中调用新注册的
+MCP 工具 / 加载技能（沙盒未选默认模型）、真实桌面 profile 里对已有 CodeGraph 独立行的复用
+（仅有单元测试）、npm 发布后的安装。
+
+## 许可
+
+本插件代码为 MIT（见 [LICENSE](LICENSE)）。内置的第三方技能与说明来自 CodeGraph（MIT）与
+Sidegraph（Apache-2.0），逐项归去见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

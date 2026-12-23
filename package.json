@@ -2,26 +2,64 @@
   "name": "@morning-start/dsh-context-lighten",
   "version": "0.1.0",
   "type": "module",
-  "description": "Context Lighten placeholder scaffold: a plugin intended to lighten the context load of DeepSeek Harness sessions. Capabilities and entry point are to be defined.",
+  "description": "Choose which context projects (CodeGraph, Sidegraph, and more) are active from Settings > Context lighten; each switch turns that project's MCP server and skills on or off together.",
+  "license": "MIT",
+  "author": "morning-start",
+  "icon": "./icon.svg",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "mcp",
+    "skills",
+    "codegraph",
+    "sidegraph"
+  ],
   "engines": {
     "dsh": "^0.3.0-rc.3"
   },
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "client.js",
+    "src",
+    "providers",
+    "docs",
+    "scripts",
+    "test",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
+  },
+  "scripts": {
+    "test": "node --test test/frontmatter.test.mjs test/catalog.test.mjs test/hub.test.mjs",
+    "check": "node scripts/check.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "^3.20.1"
+  },
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "^3.20.1",
+    "react": "^18.2.0"
   }
 }

@@ -1,0 +1,41 @@
+# Third-party notices
+
+Context Lighten is MIT-licensed (see `LICENSE`). It redistributes no upstream
+program code; it launches the projects' own MCP servers from the user's machine
+and ships skill text adapted from the projects below. The full upstream license
+texts are kept beside the vendored material.
+
+## CodeGraph
+
+- Project: <https://github.com/colbymchenry/codegraph>
+- Pinned upstream version: 1.6.7
+- License: MIT (`providers/codegraph/LICENSE`, Copyright (c) 2026 Colby Mchenry)
+- What is used here: the MCP launch command (`codegraph serve --mcp`) is taken
+  from the project's documentation and DSH installer; the skill
+  `providers/codegraph/skills/explore/SKILL.md` is original text written for
+  this plugin, based on the project's published MCP server instructions
+  (`src/mcp/server-instructions.ts`).
+- The `codegraph` CLI itself is installed and upgraded by the user, not bundled.
+
+## Sidegraph
+
+- Project: <https://github.com/SantyagoSeaman/sidegraph>
+- Pinned upstream version: 0.41.0
+- License: Apache License 2.0 (`providers/sidegraph/LICENSE`)
+- What is used here: the MCP launch command from
+  `plugin/sidegraph/mcp_config.json`; the skill directories under
+  `providers/sidegraph/skills/` are copied unmodified from
+  `plugin/sidegraph/skills/` of the upstream repository at tag/version 0.41.0
+  (14 skills, including their `resources/` / `scripts/` / host metadata
+  subfolders). At runtime the hub prepends a DSH-specific runtime note and
+  registers each skill under the `sidegraph-` prefix; the vendored files
+  themselves carry no changes.
+- The Sidegraph Python package and its `graphify` engine are installed by the
+  user (or fetched by `uvx` on first launch), not bundled.
+
+## Notes
+
+- "DeepSeek Harness", "DSH", "MCP" and other names are the property of their
+  respective owners.
+- The skill texts are instructions for the model, not an endorsement by the
+  upstream projects of this plugin or vice versa.

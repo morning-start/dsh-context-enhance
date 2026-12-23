@@ -1,0 +1,25 @@
+{
+  "id": "codegraph",
+  "name": "CodeGraph",
+  "description": {
+    "en": "Code graph MCP tools plus a usage skill: query an indexed repository for symbols, call paths and blast radius instead of grepping and reading in loops.",
+    "zh": "代码知识图谱：通过 MCP 查询已索引仓库的符号、调用路径与影响范围，并附带使用技能，减少反复 grep / Read。"
+  },
+  "homepage": "https://github.com/colbymchenry/codegraph",
+  "upstreamVersion": "1.6.7",
+  "serverName": "codegraph",
+  "requirements": {
+    "en": "Requires the codegraph CLI on PATH (npm: @colbymchenry/codegraph). A repository must be indexed with codegraph init.",
+    "zh": "需要 PATH 中有 codegraph 命令（npm: @colbymchenry/codegraph）；目标仓库需先用 codegraph init 建立索引。"
+  },
+  "mcp": {
+    "transport": "stdio",
+    "command": "codegraph",
+    "args": ["serve", "--mcp"],
+    "toolLoading": "eager"
+  },
+  "skills": {
+    "dir": "skills",
+    "namePrefix": "codegraph-"
+  }
+}

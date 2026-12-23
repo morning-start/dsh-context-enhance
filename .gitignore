@@ -10,3 +10,7 @@ tmp/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# DSH sandbox index written by dsh_sandbox create
+.dsh-sandbox.json
+.sandbox/

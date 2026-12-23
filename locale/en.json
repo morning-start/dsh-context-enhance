@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Context Lighten",
-    "description": "Context Lighten placeholder scaffold: a plugin intended to lighten the context load of DeepSeek Harness sessions. Capabilities and entry point are to be defined."
+    "title": "Context lighten",
+    "description": "Choose which context projects (CodeGraph, Sidegraph, and more) are active from Settings > Context lighten; each switch turns that project's MCP server and skills on or off together."
   }
 }

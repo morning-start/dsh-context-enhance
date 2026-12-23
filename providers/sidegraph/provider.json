@@ -1,0 +1,32 @@
+{
+  "id": "sidegraph",
+  "name": "Sidegraph",
+  "description": {
+    "en": "Decision memory MCP tools plus 14 Sidegraph skills: records why code is the way it is, anchored to code, with rejected alternatives and superseded decisions.",
+    "zh": "决策记忆：通过 MCP 工具与 14 个 Sidegraph 技能，记录并查询代码背后的决策、约束、踩坑与已放弃的方案。"
+  },
+  "homepage": "https://github.com/SantyagoSeaman/sidegraph",
+  "upstreamVersion": "0.41.0",
+  "serverName": "sidegraph",
+  "needsRoot": true,
+  "requirements": {
+    "en": "Requires uv/uvx and git. The pinned sidegraph==0.41.0 package and Python 3.13 may be downloaded on first use. Set the repository directory below; one hub registration serves one repository.",
+    "zh": "需要 uv/uvx 与 git；首次启动可能拉取固定版本 sidegraph==0.41.0 与 Python 3.13。请在下方填写仓库目录；一次注册服务一个仓库。"
+  },
+  "skillNote": "**DSH runtime note.** This skill runs in DeepSeek Harness through the Context Lighten hub. The Sidegraph MCP server is registered as `{{server}}`; every upstream tool `foo` is callable as `mcp__{{server}}__foo` (for example `get_task_context` → `mcp__{{server}}__get_task_context`). The hub provides MCP tools and skills only: no Claude Code, Codex, or other host hooks are installed, so ignore instructions that depend on SessionStart/Stop hooks or capture nudges, and call the MCP tools explicitly. Wherever this text says `/sidegraph:<name>` or `sidegraph:<name>`, use the DSH skill `sidegraph-<name>` instead. The Sidegraph server is anchored to the repository directory configured in the hub; if a tool reports no store for a different repository, tell the user instead of creating one.",
+  "mcp": {
+    "transport": "stdio",
+    "command": "uvx",
+    "args": ["--from", "sidegraph==0.41.0", "--python", "3.13", "sidegraph-mcp", "--repo-root"],
+    "env": {
+      "SIDEGRAPH_DIR": ".sidegraph",
+      "SIDEGRAPH_GRAPH": "graphify-out/graph.json"
+    },
+    "startupTimeoutMs": 300000,
+    "toolLoading": "eager"
+  },
+  "skills": {
+    "dir": "skills",
+    "namePrefix": "sidegraph-"
+  }
+}

@@ -1,0 +1,138 @@
+/**
+ * Host HTTP API behind the Settings page.
+ *
+ * The routes are ordinary WebServer routes requiring an authenticated peer
+ * (`auth: 'required'`), so the browser session cookie is the authorization.
+ * State changes require POST + JSON + a same-origin Origin header when the
+ * browser sends one. The actual operations live in `hub.js`; this file only
+ * parses requests and shapes responses.
+ */
+import { HubError } from './hub.js'
+
+export const API_PREFIX = '/api/context-lighten'
+const MAX_BODY_BYTES = 64 * 1024
+
+function sendJson(res, status, payload, extraHeaders = {}) {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8')
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': String(body.length),
+    ...extraHeaders,
+  })
+  res.end(body)
+}
+
+function fail(res, status, code, message, extraHeaders = {}) {
+  sendJson(res, status, { ok: false, error: { code, message } }, extraHeaders)
+}
+
+async function readJsonBody(req) {
+  const chunks = []
+  let total = 0
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buffer.length
+    if (total > MAX_BODY_BYTES) throw new HubError('BODY_TOO_LARGE', '请求体过大', 413)
+    chunks.push(buffer)
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim()
+  if (text === '') return {}
+  try {
+    const value = JSON.parse(text)
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('not an object')
+    }
+    return value
+  } catch {
+    throw new HubError('INVALID_JSON', '请求体不是合法的 JSON 对象', 400)
+  }
+}
+
+function sameOrigin(req) {
+  const origin = req.headers.origin
+  if (typeof origin !== 'string' || origin === '') return true // non-browser clients (curl) carry no Origin
+  try {
+    return new URL(origin).host === req.headers.host
+  } catch {
+    return false
+  }
+}
+
+/**
+ * @param {object} req IncomingMessage
+ * @param {object} res ServerResponse
+ * @param {object} hub Hub returned by createHub().
+ */
+export async function handleApiRequest(req, res, hub) {
+  let url
+  try {
+    url = new URL(req.url ?? '/', 'http://dsh.internal')
+  } catch {
+    fail(res, 400, 'BAD_URL', '无法解析请求地址')
+    return
+  }
+  let sub = url.pathname.startsWith(API_PREFIX) ? url.pathname.slice(API_PREFIX.length) : url.pathname
+  if (sub.length > 1 && sub.endsWith('/')) sub = sub.slice(0, -1)
+
+  if (sub === '/state') {
+    if (req.method !== 'GET') {
+      fail(res, 405, 'METHOD_NOT_ALLOWED', '只支持 GET', { allow: 'GET' })
+      return
+    }
+    try {
+      sendJson(res, 200, { ok: true, value: hub.state() })
+    } catch (error) {
+      fail(res, 500, 'STATE_FAILED', error instanceof Error ? error.message : String(error))
+    }
+    return
+  }
+
+  const actions = new Set(['/toggle', '/root', '/retry'])
+  if (!actions.has(sub)) {
+    fail(res, 404, 'NOT_FOUND', '未知的接口')
+    return
+  }
+  if (req.method !== 'POST') {
+    fail(res, 405, 'METHOD_NOT_ALLOWED', '只支持 POST', { allow: 'POST' })
+    return
+  }
+  if (!sameOrigin(req)) {
+    fail(res, 403, 'ORIGIN_NOT_ALLOWED', '只接受同源请求')
+    return
+  }
+  const contentType = String(req.headers['content-type'] ?? '').toLowerCase()
+  if (!contentType.startsWith('application/json')) {
+    fail(res, 415, 'CONTENT_TYPE', '请使用 application/json')
+    return
+  }
+  try {
+    const body = await readJsonBody(req)
+    let value
+    if (sub === '/toggle') value = await hub.setEnabled(body.id, body.enabled)
+    else if (sub === '/root') value = await hub.setRoot(body.id, body.root)
+    else value = await hub.retry(body.id)
+    sendJson(res, 200, { ok: true, value })
+  } catch (error) {
+    if (error instanceof HubError) {
+      fail(res, error.status, error.code, error.message)
+    } else {
+      fail(res, 500, 'INTERNAL', error instanceof Error ? error.message : String(error))
+    }
+  }
+}
+
+/**
+ * Register the prefix route once a WebServer is available. The plugin keeps
+ * running without it (toggles come from its Config, the page is simply absent).
+ */
+export function registerHttpApi(ctx, hub) {
+  ctx.inject(['webServer'], (webCtx) => {
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'prefix',
+      path: API_PREFIX,
+      auth: 'required',
+      handler: (req, res) => handleApiRequest(req, res, hub),
+    }), 'context-lighten: api route')
+  })
+}

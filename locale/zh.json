@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "上下文减负",
-    "description": "上下文减负插件占位骨架：用于减轻 DeepSeek Harness 会话的上下文负担，具体能力与触发入口待补充。"
+    "description": "在「设置 → 上下文减负」按需开启 CodeGraph、Sidegraph 等上下文增强项目：勾选后同时启用该项目的 MCP 工具与技能，关闭即卸载。"
   }
 }

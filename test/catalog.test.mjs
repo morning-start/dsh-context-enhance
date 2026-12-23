@@ -1,0 +1,72 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { loadCatalog } from '../src/host/catalog.js'
+import { buildSkillRegistration } from '../src/host/skills.js'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+
+test('shipped catalog loads CodeGraph and Sidegraph with their skills', () => {
+  const { providers, problems } = loadCatalog(root)
+  assert.deepEqual(problems, [])
+  const codegraph = providers.find(provider => provider.id === 'codegraph')
+  const sidegraph = providers.find(provider => provider.id === 'sidegraph')
+  assert.ok(codegraph)
+  assert.ok(sidegraph)
+  assert.equal(codegraph.serverName, 'codegraph')
+  assert.deepEqual(codegraph.skills.map(skill => skill.name), ['codegraph-explore'])
+  assert.equal(sidegraph.skills.length, 14)
+  assert.ok(sidegraph.skills.some(skill => skill.name === 'sidegraph-explain-why'))
+  assert.equal(sidegraph.needsRoot, true)
+  assert.equal(sidegraph.mcp.command, 'uvx')
+  assert.ok(sidegraph.mcp.args.includes('sidegraph==0.41.0'))
+})
+
+test('tool placeholders and the sidegraph runtime note are resolved against the actual server name', () => {
+  const { providers } = loadCatalog(root)
+  const codegraph = providers.find(provider => provider.id === 'codegraph')
+  const built = buildSkillRegistration(codegraph, codegraph.skills[0], 'other-name')
+  assert.match(built.content, /mcp__other-name__codegraph_explore/)
+  assert.doesNotMatch(built.content, /\{\{tool:/)
+  assert.equal(built.provider, 'context-lighten')
+  assert.equal(built.source, 'bundled')
+
+  const sidegraph = providers.find(provider => provider.id === 'sidegraph')
+  const skill = sidegraph.skills.find(candidate => candidate.name === 'sidegraph-explain-why')
+  const adapted = buildSkillRegistration(sidegraph, skill, 'sg-test')
+  assert.match(adapted.content, /mcp__sg-test__get_task_context/)
+  assert.match(adapted.content, /sidegraph-<name>/)
+  assert.ok(adapted.content.endsWith(skill.content.trimEnd()))
+})
+
+test('a broken provider is reported and skipped without dropping the good one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'context-lighten-catalog-'))
+  try {
+    mkdirSync(join(dir, 'providers', 'good', 'skills', 'explore'), { recursive: true })
+    writeFileSync(join(dir, 'providers', 'good', 'provider.json'), JSON.stringify({
+      id: 'good', name: 'Good', description: 'A good provider', mcp: { transport: 'stdio', command: 'good-mcp' },
+      skills: { dir: 'skills', namePrefix: 'good-' },
+    }))
+    writeFileSync(join(dir, 'providers', 'good', 'skills', 'explore', 'SKILL.md'), '---\nname: explore\ndescription: Explore well.\n---\nUse a tool.\n')
+
+    mkdirSync(join(dir, 'providers', 'bad'), { recursive: true })
+    writeFileSync(join(dir, 'providers', 'bad', 'provider.json'), '{ not json')
+
+    mkdirSync(join(dir, 'providers', 'wrong-id'), { recursive: true })
+    writeFileSync(join(dir, 'providers', 'wrong-id', 'provider.json'), JSON.stringify({
+      id: 'another', name: 'X', description: 'X', mcp: { transport: 'stdio', command: 'x' },
+    }))
+
+    const { providers, problems } = loadCatalog(dir)
+    assert.deepEqual(providers.map(provider => provider.id), ['good'])
+    assert.equal(providers[0].skills[0].name, 'good-explore')
+    assert.equal(problems.length, 2)
+    assert.ok(problems.some(problem => problem.id === 'bad' && /JSON/.test(problem.message)))
+    assert.ok(problems.some(problem => problem.id === 'wrong-id' && /id/.test(problem.message)))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
