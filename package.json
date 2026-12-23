@@ -5,6 +5,14 @@
   "description": "Choose which context projects (CodeGraph, Sidegraph, Serena, and more) are active from Settings > Context enhance; each switch turns that project's MCP server and skills on or off together.",
   "license": "MIT",
   "author": "morning-start",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/morning-start/dsh-context-enhance.git"
+  },
+  "homepage": "https://github.com/morning-start/dsh-context-enhance#readme",
+  "bugs": {
+    "url": "https://github.com/morning-start/dsh-context-enhance/issues"
+  },
   "icon": "./icon.svg",
   "keywords": [
     "dsh",
