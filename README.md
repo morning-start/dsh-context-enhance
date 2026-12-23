@@ -1,7 +1,8 @@
 # @morning-start/dsh-context-enhance
 
-> 仓库文件夹名暂时保留为 `dsh-context-lighten`；npm 包名、DSH 插件行 id、设置命名空间与设置页
-> 接口已改名为 `dsh-context-enhance` / `context-enhance`。
+> 仓库：[morning-start/dsh-context-enhance](https://github.com/morning-start/dsh-context-enhance)。
+> 本地目录名可能仍叫 `dsh-context-lighten`；npm 包名、DSH 插件行 id、设置命名空间与设置页
+> 接口为 `dsh-context-enhance` / `context-enhance`。
 
 DeepSeek Harness（DSH）的**上下文能力 Provider 中心**。把 CodeGraph、Sidegraph、Serena 这类
 "给会话补上下文"的项目和 Context Mode 这类"减少进入上下文窗口的输出"的项目做成可勾选的
@@ -308,7 +309,13 @@ npm test                   # node --test 单元测试（不启动宿主）
 
 ## 安装与开发
 
-这是一个**开发中**的本地插件，不要把正在编辑的目录直接装进你日常使用的 DSH profile；先在独立
+从 npm 安装（发布后）：
+
+```bash
+dsh plugin --profile <profile> add @morning-start/dsh-context-enhance
+```
+
+也可以在插件市场安装。**不要**把正在编辑的本地目录直接装进日常使用的 DSH profile；先在独立
 沙盒里验证：
 
 ```
@@ -316,8 +323,8 @@ dsh_sandbox { action: 'create', name: 'context-enhance-dev', plugin: '<本目录
 dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 ```
 
-正式使用时：发布为版本后从插件市场安装，或在确认风险后按 DSH 的本地插件安装流程
-（`DSH_ALLOW_LOCAL_PLUGIN_INSTALL=1` + 插件管理里添加本地目录）安装到目标 profile。
+本地开发也可以在确认风险后按 DSH 的本地插件安装流程（`DSH_ALLOW_LOCAL_PLUGIN_INSTALL=1` +
+插件管理里添加本地目录）安装到目标 profile。
 
 ## 验证记录（2026-12-23）
 
@@ -350,13 +357,13 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
   「已开启 · 会话使用时启动」「已开启 · 按会话项目根启动」。关闭后均回到 `off`。
   本次复验未重新执行真实模型回合（启动/复用/回收生命周期由单元测试覆盖）。
 - **Context Mode 接入复验**：设置页第 4 张卡片出现 `Context Mode`，带「上下文节省 / 会话级 /
-  执行本机代码」徽标与 1 个技能。只打开开关时状态为 `waiting`、`instances: []`；向一个已有
-  会话发送一条消息后（该沙盒当前模型凭据返回 `MISSING_CREDENTIAL`，但模型的 claimed /
-  pre-step 已发生），Context Mode 以 `context-mode-52268920f96d` 启动并变为
+  执行本机代码」徽标与 1 个技能。只打开开关时状态为 `waiting`、`instances: []`。模型可用后，
+  在设置页选中 `DeepSeek-Flash · QwenWork Intl`，向已有会话真实发送一轮 `ping`，模型回复
+  `ok`；Context Mode 随该真实模型回合以 `context-mode-52268920f96d` 启动并变为
   `ready · 1 个会话 · 9 个工具`，设置页显示「MCP 已连接 · 1 个会话 · 9 个工具」。关闭开关后
   回到 `off`、实例数为 0。自动 pre-execute 拒绝大文件读取、post-execute 调 `ctx_index` 并
-  替换为大结果指针的行为由单元测试验证；由于沙盒没有可用模型，未在真实模型回合中验证自动
-  拦截（只验证了真实 MCP 启动与会话级作用域）。
+  替换为大结果指针的行为由单元测试验证；真实模型回合中未触发大文件读取 / 大结果替换，因此
+  自动拦截在真实回合中的行为仍未验证（已验证真实 MCP 启动与会话级作用域）。
 - 本地：`npm test` **26/26**；`node scripts/check.mjs` 通过；`dsh_project_check` 12/12；
   `dsh_plugin_check` 0 fail、2 个预期 warn。
 
@@ -365,7 +372,7 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 才出现，技能是同步注册的）、Serena 符号操作实际调用的语言服务器、真实等待 5 分钟的空闲回收
   （单元测试用缩短的 TTL 验证了同样路径）、真实桌面 profile 里对已有 CodeGraph 独立行的复用
   （只有单元测试）、Context Mode 的自动 pre/post 工具管线在真实模型回合中的触发与
-  `ctx_index` / `ctx_search` 实际往返（沙盒无可用模型，只有单元测试覆盖）、npm 发布后的安装。
+  `ctx_index` / `ctx_search` 实际往返（目前只有单元测试覆盖）、npm 发布后的安装。
 
 ## 许可
 
