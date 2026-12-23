@@ -38,16 +38,48 @@ function createEnv({
   const liveAgents = []
   const writes = []
   const warnings = []
+  const indexed = []
+  const internalCalls = []
   let restarts = 0
 
   const env = {
     configState, servers, registered, globalSkills, toolNames, liveAgents, writes, warnings,
+    indexed, internalCalls,
     hub: null, settings: null,
     get restarts() { return restarts },
     get restarted() { return env._restarted },
   }
 
-  const toolsRegistry = { getAll: () => [...toolNames].map(name => ({ name })) }
+  const toolsRegistry = {
+    getAll: () => [...toolNames].map(name => ({ name })),
+    async execute(input) {
+      const call = input.calls[0]
+      internalCalls.push({ name: call.name, arguments: JSON.parse(call.arguments), agent: input.agent })
+      if (call.name.endsWith('__ctx_index')) {
+        indexed.push(JSON.parse(call.arguments))
+        return {
+          results: [{
+            callId: call.id,
+            result: {
+              isError: false,
+              value: {},
+              content: [{ type: 'text', text: 'ctx_index: stored 1 chunks' }],
+            },
+          }],
+          additionalContexts: [],
+          concluded: false,
+        }
+      }
+      return {
+        results: [{
+          callId: call.id,
+          result: { isError: false, value: {}, content: [{ type: 'text', text: 'ok' }] },
+        }],
+        additionalContexts: [],
+        concluded: false,
+      }
+    },
+  }
   const agentsService = { list: () => [...liveAgents] }
   const workingDirectory = { get: session => session.cwd }
 
@@ -167,6 +199,19 @@ function createEnv({
       await listener({ agent }, async () => ({}))
     }
   }
+  env.emitArgs = (event, ...args) => {
+    for (const listener of listeners.get(event) ?? []) listener(...args)
+  }
+  const waterfall = async (event, makeArgs, baseline) => {
+    const list = listeners.get(event) ?? []
+    const dispatch = async index => {
+      if (index >= list.length) return baseline
+      return list[index](...makeArgs, () => dispatch(index + 1))
+    }
+    return dispatch(0)
+  }
+  env.preTool = (exec, baseline = { kind: 'allow' }) => waterfall('tools/pre-execute', [exec], baseline)
+  env.postTool = (exec, result, baseline = { kind: 'accept', content: result.content }) => waterfall('tools/post-execute', [exec, result], baseline)
   env.visibleTools = agent => {
     const denied = new Set()
     for (const record of agent.artifacts.restrictions) {
@@ -634,6 +679,132 @@ test('the settings service being unavailable refuses writes with a clear error',
   await env.hub.reconcile()
   await assert.rejects(() => env.hub.setEnabled('codegraph', true), error => error.code === 'SETTINGS_UNAVAILABLE' && error.status === 503)
   await env.dispose()
+})
+
+test('context-mode uses a lazy session-scoped instance per agent, hides denied admin tools, and isolates sessions', async () => {
+  const rootA = makeProject()
+  const env = createEnv({ idleTtlMs: 1000 })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    let state = await env.hub.setEnabled('context-mode', true)
+    let view = state.providers.find(provider => provider.id === 'context-mode')
+    assert.equal(view.scope, 'session')
+    assert.equal(view.category.id, 'saving')
+    assert.deepEqual(view.risks.map(risk => risk.id), ['host-exec'])
+    assert.equal(view.phase, 'waiting')
+    assert.deepEqual(view.instances, [])
+    assert.equal(env.registered.size, 0, 'the switch alone must not start a process')
+    assert.equal(env.globalSkills.size, 0)
+
+    const a = env.addAgent('a', rootA)
+    assert.equal(env.registered.size, 0, 'opening a session alone must not start a process')
+    env.claim(a)
+    assert.equal(env.registered.size, 1)
+    const nameA = [...env.registered.keys()][0]
+    const recA = env.registered.get(nameA)
+    assert.match(nameA, /^context-mode-[0-9a-f]{12}$/)
+    assert.ok(samePath(recA.entry.cwd, rootA))
+    assert.deepEqual(recA.entry.args, ['--yes', 'context-mode@2.2.24', 'server', '--agent', 'gemini'])
+    assert.ok(a.artifacts.skills.has('context-mode-usage'))
+    assert.match(a.artifacts.skills.get('context-mode-usage').content, new RegExp(`mcp__${nameA}__ctx_execute`))
+
+    env.connect(nameA, ['ctx_execute', 'ctx_index', 'ctx_search', 'ctx_upgrade', 'ctx_doctor'])
+    await env.hub.reconcile()
+    state = env.hub.state()
+    view = state.providers.find(provider => provider.id === 'context-mode')
+    assert.equal(view.phase, 'ready')
+    assert.equal(view.instances.length, 1)
+    assert.equal(view.instances[0].agents, 1)
+    assert.ok(view.presentation.waiting.zh.includes('会话'))
+
+    let visibleA = env.visibleTools(a)
+    assert.ok(visibleA.includes(`mcp__${nameA}__ctx_execute`))
+    assert.equal(visibleA.includes(`mcp__${nameA}__ctx_upgrade`), false)
+    assert.equal(visibleA.includes(`mcp__${nameA}__ctx_doctor`), false)
+
+    // A second session in the same project gets its own process, not a shared one.
+    const b = env.addAgent('b', rootA)
+    env.claim(b)
+    assert.equal(env.registered.size, 2)
+    const nameB = [...env.registered.keys()].find(name => name !== nameA)
+    env.connect(nameB, ['ctx_execute', 'ctx_index', 'ctx_search'])
+    await env.hub.reconcile()
+    assert.ok(env.visibleTools(a).includes(`mcp__${nameA}__ctx_execute`))
+    assert.equal(env.visibleTools(a).some(name => name.startsWith(`mcp__${nameB}__`)), false)
+    assert.ok(env.visibleTools(b).includes(`mcp__${nameB}__ctx_execute`))
+    assert.equal(env.visibleTools(b).some(name => name.startsWith(`mcp__${nameA}__`)), false)
+
+    env.disposeAgent('a')
+    await env.waitUntil(() => env.registered.has(nameA) === false)
+    assert.equal(a.artifacts.skills.size, 0)
+    assert.ok(env.visibleTools(b).includes(`mcp__${nameB}__ctx_execute`))
+
+    state = await env.hub.setEnabled('context-mode', false)
+    view = state.providers.find(provider => provider.id === 'context-mode')
+    assert.equal(view.phase, 'off')
+    assert.equal(env.registered.size, 0)
+    assert.equal(b.artifacts.skills.size, 0)
+    assert.equal(b.artifacts.restrictions.some(record => record.active), false)
+  } finally {
+    await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
+  }
+})
+
+test('the context-mode pipeline denies an oversized whole read, allows a ranged read, and indexes/replaces a large result', async () => {
+  const root = makeProject()
+  const bigFile = join(root, 'big.txt')
+  writeFileSync(bigFile, 'x'.repeat(20 * 1024))
+  const env = createEnv({ idleTtlMs: 1000 })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('context-mode', true)
+    const a = env.addAgent('a', root)
+    env.claim(a)
+    const name = [...env.registered.keys()][0]
+    env.connect(name, ['ctx_execute', 'ctx_index', 'ctx_search'])
+    await env.hub.reconcile()
+    const signal = new AbortController().signal
+
+    const denied = await env.preTool({ callId: 'c1', name: 'read', arguments: { file_path: bigFile }, agent: a, signal })
+    assert.equal(denied.kind, 'deny')
+    assert.match(denied.reason, /ctx_execute/)
+    assert.match(denied.reason, /20480 bytes/)
+
+    const ranged = await env.preTool({ callId: 'c2', name: 'read', arguments: { file_path: bigFile, offset: 1, limit: 10 }, agent: a, signal })
+    assert.equal(ranged.kind, 'allow')
+
+    const large = 'y'.repeat(5000)
+    const result = { isError: false, value: {}, content: [{ type: 'text', text: large }] }
+    const replaced = await env.postTool({ callId: 'c3', name: 'bash', arguments: {}, agent: a, signal }, result)
+    assert.equal(replaced.kind, 'accept')
+    assert.equal(replaced.content.length, 1)
+    assert.match(replaced.content[0].text, /was indexed as "context-enhance:bash:c3"/)
+    assert.ok(replaced.content[0].text.length < large.length)
+    assert.equal(env.indexed.length, 1)
+    assert.equal(env.indexed[0].content, large)
+    assert.equal(env.indexed[0].source, 'context-enhance:bash:c3')
+    assert.equal(env.internalCalls[0].name, `mcp__${name}__ctx_index`)
+    assert.equal(env.internalCalls[0].agent, a)
+
+    const small = { isError: false, value: {}, content: [{ type: 'text', text: 'small output' }] }
+    const unchanged = await env.postTool({ callId: 'c4', name: 'bash', arguments: {}, agent: a, signal }, small)
+    assert.deepEqual(unchanged, { kind: 'accept', content: small.content })
+
+    const own = { isError: false, value: {}, content: [{ type: 'text', text: 'z'.repeat(5000) }] }
+    const ownResult = await env.postTool({ callId: 'c5', name: `mcp__${name}__ctx_execute`, arguments: {}, agent: a, signal }, own)
+    assert.deepEqual(ownResult, { kind: 'accept', content: own.content })
+
+    env.disposeAgent('a')
+    await env.waitUntil(() => env.registered.size === 0)
+    const afterDispose = await env.preTool({ callId: 'c6', name: 'read', arguments: { file_path: bigFile }, agent: a, signal })
+    assert.equal(afterDispose.kind, 'allow', 'pipeline attachments are removed when the agent is disposed')
+  } finally {
+    await env.dispose()
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('a new scope strategy plugs into the hub with its own lifecycle and localized labels', async () => {

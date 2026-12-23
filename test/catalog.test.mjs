@@ -9,7 +9,7 @@ import { buildSkillRegistration } from '../src/host/skills.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
-test('shipped catalog loads CodeGraph, Serena and Sidegraph with their skills', () => {
+test('shipped catalog loads CodeGraph, Serena, Sidegraph, and Context Mode with their skills', () => {
   const { providers, problems } = loadCatalog(root)
   assert.deepEqual(problems, [])
   const codegraph = providers.find(provider => provider.id === 'codegraph')
@@ -37,6 +37,18 @@ test('shipped catalog loads CodeGraph, Serena and Sidegraph with their skills', 
   assert.ok(serena.mcp.args.includes('--project-from-cwd'))
   assert.ok(serena.mcp.args.includes('--agent-interface'))
   assert.ok(serena.mcp.args.includes('tools'))
+
+  const contextMode = providers.find(provider => provider.id === 'context-mode')
+  assert.ok(contextMode)
+  assert.equal(contextMode.scope, 'session')
+  assert.equal(contextMode.category, 'saving')
+  assert.deepEqual(contextMode.risks, ['host-exec'])
+  assert.equal(contextMode.toolPipeline, 'context-mode')
+  assert.deepEqual(contextMode.tools.deny, ['ctx_upgrade', 'ctx_doctor'])
+  assert.equal(contextMode.mcp.command, 'npx')
+  assert.ok(contextMode.mcp.args.includes('context-mode@2.2.24'))
+  assert.ok(contextMode.mcp.args.includes('gemini'))
+  assert.deepEqual(contextMode.skills.map(skill => skill.name), ['context-mode-usage'])
 })
 
 test('tool placeholders and the sidegraph runtime note are resolved against the actual server name', () => {

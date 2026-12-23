@@ -1,7 +1,9 @@
 # 添加一个 Provider
 
 Provider 是 `providers/` 下的一个目录；插件启动时读取它，并把它的 MCP 服务与技能注册到 DSH。
-**新增 Provider 不需要修改 Host / Client 代码**，也不需要执行 Provider 自带的代码。
+**新增普通 Provider 不需要修改 Host / Client 代码**，也不需要执行 Provider 自带的代码。
+需要介入 DSH 工具执行（大文件读取、大结果替换等）的 Provider，在清单里引用插件内置的
+`toolPipeline` 适配器；适配器代码随本插件发布，不从 Provider 目录动态加载。
 
 ```
 providers/
@@ -21,15 +23,19 @@ providers/
 | `id` | 是 | 必须与文件夹名一致；小写字母、数字、`-`。也是配置 `enabled` 的键 |
 | `name` | 是 | 显示名。字符串，或 `{ "en": "...", "zh": "..." }` |
 | `description` | 是 | 一句话说明「是什么 + 带来什么」。字符串或 `{ en, zh }` |
-| `scope` | 否 | 选择加载策略：内置 `"global"`（默认）或 `"project"`；决定进程何时启动、工具/技能对哪些会话可见。卡片上的范围徽标（「全局」/「项目级」）与加载说明也由该策略提供 |
+| `scope` | 否 | 选择加载策略：内置 `"global"`（默认）、`"project"` 或 `"session"`；决定进程何时启动、工具/技能对哪些会话可见。卡片上的范围徽标（「全局」/「项目级」/「会话级」）与加载说明也由该策略提供 |
+| `category` | 否 | Provider 类别：`augment`（默认，上下文增强）、`saving`（上下文节省）、`memory`、`guard`；设置页显示本地化类别徽标 |
+| `risks` | 否 | 风险标签数组，目前支持 `host-exec`（会在本机执行代码）；设置页显示红色风险徽标 |
 | `projectRoot` | 否 | 仅 `scope: "project"`：从会话工作目录向上解析项目根的方式——`"cwd"`（默认，直接使用 cwd）、`"git"`（最近的 `.git`）、`"serena"`（最近的 `.serena/project.yml` 或 `.git`）；找不到标记时回退到 cwd |
 | `homepage` | 否 | 上游仓库或官网地址；设置页卡片标题旁显示外链图标，点击在新标签页打开 |
 | `upstreamVersion` | 否 | 适配/测试过的上游版本，卡片展示为 `适配版本 v…` |
 | `requirements` | 否 | 前置条件说明（字符串或 `{ en, zh }`），显示在卡片上 |
-| `serverName` | 否 | MCP 服务的基础名（默认 = `id`）；`[A-Za-z0-9_-]{1,32}`。全局 Provider 直接使用它（必要时 `-enhance` 备用名）；项目级实例为 `<serverName>-<12 位哈希>` |
+| `serverName` | 否 | MCP 服务的基础名（默认 = `id`）；`[A-Za-z0-9_-]{1,32}`。全局 Provider 直接使用它（必要时 `-enhance` 备用名）；项目级与会话级实例为 `<serverName>-<12 位哈希>` |
 | `mcp` | 是 | 传给 `ctx.mcpManager.register()` 的条目，见下 |
 | `skills` | 否 | `{ "dir": "skills", "namePrefix": "sidegraph-" }`；扫描 `dir` 下每个含 `SKILL.md` 的子目录 |
 | `skillNote` | 否 | 注册每个技能时前置到正文的说明；支持 `{{server}}` 占位符（替换为本次实际 serverName 中的值） |
+| `toolPipeline` | 否 | 内置 DSH 工具管线适配器的 id；目前有 `"context-mode"` |
+| `tools` | 否 | `{ "deny": ["ctx_upgrade", "ctx_doctor"] }`：实例启动后要隐藏的 MCP 原始工具名；插件会加 `mcp__<实际 serverName>__` 前缀，在 `project` / `session` 作用域对每个 Agent 应用 |
 
 ### 内置加载策略
 
@@ -51,6 +57,13 @@ Host / Client 代码。**
   技能注册到该会话的 Agent 作用域，其它项目实例的工具通过 `tools.restrict({ deny })` 对它
   隐藏。会话中途切换 cwd 时，下一次 `agent/pre-step` 会重新绑定。要求
   `mcp.transport === "stdio"`，`cwd` 由插件设为解析后的项目根。
+- **`session`**：打开开关不启动进程。每个 live 会话在其**首次发起模型回合**时得到一个
+  独立 MCP 实例（`cwd` 为该会话的工作目录），不同会话之间不共享；技能注册到该会话的 Agent
+  作用域，其它会话实例的工具通过 `tools.restrict({ deny })` 对其隐藏。会话释放时该会话的实例
+  立即停止；会话中途切换工作目录时，下一次 `agent/pre-step` 会用新的 cwd 重建该 Provider 的
+  实例。要求 `mcp.transport === "stdio"`。适合进程内有 session id 状态、不能在多个会话间
+  共享连接的 Provider（例如 Context Mode 的未适配宿主模式）。内置实现见
+  `src/host/scopes/session.js`。
 
 ### 新增一种加载策略
 
@@ -63,7 +76,7 @@ Host / Client 代码。**
 | 字段 | 作用 |
 |---|---|
 | `scope` | 策略 id |
-| `presentation` | 设置卡片的 `badge` / `waiting` / `detail` / `ready`（各自是 `{ en, zh }` 文本，`ready` 可含 `{count}` / `{projects}` 占位符）以及 `showDetailWhenActive`、`showSkillsLoaded` 两个展示开关 |
+| `presentation` | 设置卡片的 `badge` / `waiting` / `detail` / `ready`（各自是 `{ en, zh }` 文本，`ready` 可含 `{count}` / `{projects}` / `{sessions}` 占位符）以及 `showDetailWhenActive`、`showSkillsLoaded` 两个展示开关 |
 | `reconcile()` | 根据启用状态准备 / 卸载；开关只改状态，不应在这里启动进程 |
 | `activate(agent, state)` | 会话首次模型回合时调用；`state.scope` 是该会话的 Agent 作用域 |
 | `onAgentCreated?(agent, state)` / `onAgentDisposed?(agent, state)` | 可选的会话创建 / 释放钩子 |
@@ -73,8 +86,9 @@ Host / Client 代码。**
 
 `host` 提供 `ctx`（策略通过它访问 `mcpManager`、`skills` 等服务）、`idleTtlMs`、
 `enabledOf(id)`、`warn(...)`、`toolNames()`、`buildEntry(provider, overrides?)` 与
-`agentState(agent)`。`normalizeManifest(manifest, id)` 可选，用于校验并提取该策略独有的
-清单字段；catalog 会把它返回的字段并入 Provider 对象。
+`agentState(agent)`，以及给工具管线用的 `attachCapabilities(agent, provider, info)` /
+`detachCapabilities(agent, providerId)`。`normalizeManifest(manifest, id)` 可选，用于校验并
+提取该策略独有的清单字段；catalog 会把它返回的字段并入 Provider 对象。
 
 这样，新策略的范围徽标、等待/就绪状态文案（中英）会随 `state.providers[].presentation`
 自动到达设置页，Client 无需新增分支或翻译键。Hub 的 `scopeDefinitions` 选项也可注入自定义
@@ -86,7 +100,7 @@ Host / Client 代码。**
 
 | 字段 | 说明 |
 |---|---|
-| `transport` | `"stdio"` 或 `"streamable-http"`（必填；`project` 只支持 stdio） |
+| `transport` | `"stdio"` 或 `"streamable-http"`（必填；`project` / `session` 只支持 stdio） |
 | `command` / `args` / `env` / `cwd` | stdio：命令、参数、附加环境变量、工作目录（`project` 时 `cwd` 由插件覆盖为项目根） |
 | `url` / `headers` | streamable-http：端点与请求头 |
 | `startupTimeoutMs` | 启动 + 首次工具同步的预算；慢启动的运行时（如 `uvx` 首次下载）要调大 |
@@ -95,6 +109,25 @@ Host / Client 代码。**
 | `reconnect` | MCP 客户端重连策略对象，透传 |
 
 `cwd` 里不要写机器相关的绝对路径。项目级的 `cwd` 由会话工作目录解析，不要在清单里写死。
+
+### `toolPipeline` 与 `tools.deny`
+
+`toolPipeline` 选定 `src/host/pipelines/` 里的内置适配器。Hub 在 Provider 实例绑定到某个
+Agent 时调用 `attachCapabilities`，并在 `tools/pre-execute`、`tools/post-execute`、
+`tools/result` 上把事件路由给它：
+
+```js
+// src/host/pipelines/context-mode.js 的接口
+preExecute({ exec, instance, state })   // 返回 { kind: 'deny', reason } 或 undefined
+postExecute({ exec, result, decision, instance, callTool, state })
+onResult({ exec, result, state })
+```
+
+`callTool(rawName, args)` 由 Hub 提供：它通过该 Provider 实例的 MCP 工具做一次**不写会话
+日志**的内部调用（带重入保护），这样适配器不必直接连接 Provider 的数据库。适配器抛错或
+MCP 未就绪时按 fail-open 处理（保留原工具结果）。`tools.deny` 是静态工具隐藏，与
+`toolPipeline` 配合使用（例如 Context Mode 隐藏会改写 Gemini 配置的 `ctx_upgrade` /
+`ctx_doctor`）。
 
 ### `skills`
 
@@ -182,9 +215,10 @@ Call `{{tool:search}}` before grep or read. ...
 
 - 上游只有 MCP、没有 Skill（如 CodeGraph）：写一个最小 SKILL.md 说明何时调用、调用哪个工具、
   限制与反模式；不要凭空承诺自动注入。
-- 上游只有 Claude/Codex 插件 hooks：本插件只搬 MCP 与技能文本，不移植 hooks。用 `skillNote`
-  明确告知模型：工具名是 `mcp__<server>__<tool>`、没有自动提醒/注入、上游 slash 命令对应本插件
-  的 `<prefix><name>` 技能。Sidegraph 的 `skillNote` 就是范例。
+- 上游只有 Claude/Codex 插件 hooks：普通 Provider 只搬 MCP 与技能文本，不移植 hooks。用
+  `skillNote` 明确告知模型：工具名是 `mcp__<server>__<tool>`、没有自动提醒/注入、上游 slash
+  命令对应本插件的 `<prefix><name>` 技能。Sidegraph 的 `skillNote` 就是范例。若要自动拦截
+  DSH 工具，需要新增内置 `toolPipeline` 适配器（见 `src/host/pipelines/context-mode.js`）。
 - 上游 MCP 工具名里带非 `[A-Za-z0-9_]` 字符：先确认 DSH 的 `mcp-client` 规范化后的名字，
   再把技能里的 `{{tool:…}}` 写对；`mcp__` 前缀只保证 serverName 部分正确。
 
@@ -202,9 +236,13 @@ Call `{{tool:search}}` before grep or read. ...
 - 同一份 catalog 里 `serverName` 不能重复；`id` 不能重复。
 - 声明 `skills` 时必须至少有含 `SKILL.md` 的技能目录；不写 `skills` 就是纯 MCP。
 - `scope: "project"` 只支持 `stdio`；`projectRoot` 只能是 `cwd` / `git` / `serena`。
+- `scope: "session"` 只支持 `stdio`，实例名带会话/序号哈希；每个 live 会话独立实例，不共享
+  连接。`category` / `risks` 只能使用 `src/host/taxonomy.js` 中的 id。
 - 项目级实例名由 `<serverName>-<哈希>` 生成（13 位哈希后缀），因此 `serverName` 基础名不要太长。
 - 全局 Provider 的能力：同名且启用的外部 MCP 会被复用；如果首选名被一个**禁用**的配置行占用，
   会以 `<serverName>-enhance`（必要时 `-enhance2`…）注册，并把实际名字替换进技能的工具占位符。
   因此技能永远不要写死 `mcp__xxx__`，应使用 `{{tool:xxx}}` 或 `{{server}}`。
-- 项目级的隔离覆盖工具与技能；mcp-client 上报的服务器 `instructions` 是全局 prompt section
-  （目前 Serena 仅一行连接提示，Sidegraph 在非 Grok 宿主不下发）。
+- 项目级与会话级的隔离覆盖工具与技能；mcp-client 上报的服务器 `instructions` 是全局 prompt
+  section（Serena 仅一行连接提示，Sidegraph 在非 Grok 宿主不下发，Context Mode 会给出
+  使用 `ctx_execute` / `ctx_search` 的通用说明）。Context Mode 自动会话续接 / 压缩不在当前
+  适配范围内（只映射大文件读取与工具结果拦截）。

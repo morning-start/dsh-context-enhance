@@ -3,27 +3,31 @@
 > 仓库文件夹名暂时保留为 `dsh-context-lighten`；npm 包名、DSH 插件行 id、设置命名空间与设置页
 > 接口已改名为 `dsh-context-enhance` / `context-enhance`。
 
-DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph、Sidegraph、Serena 这类
-"给会话补上下文"的项目做成可勾选的 Provider。每个 Provider 选择一种**加载策略**，设置卡片上的
-范围徽标与加载说明由该策略一并提供：
+DeepSeek Harness（DSH）的**上下文能力 Provider 中心**。把 CodeGraph、Sidegraph、Serena 这类
+"给会话补上下文"的项目和 Context Mode 这类"减少进入上下文窗口的输出"的项目做成可勾选的
+Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节省 / …）和一种**加载策略**
+（全局 / 项目级 / 会话级），卡片上的标签与加载说明由清单和策略一并提供：
 
 | 标签 | 含义 | 内置示例 |
 |---|---|---|
 | **全局**（`scope: "global"`） | 全局只保留**一个** MCP 实例。**打开开关不启动进程**；启用后，当某个会话首次发起模型回合时才懒启动，所有会话共享；空闲 5 分钟后回收。适合一个进程就能服务任意仓库的工具（例如接受 `projectPath` 的 CodeGraph）。 | CodeGraph |
 | **项目级**（`scope: "project"`） | 打开开关**不启动任何进程**；会话首次发起模型回合时按项目根启动，**每个项目根目录一个 MCP 进程**；同一项目的多个会话共享它，不同项目各有独立实例且互相看不到对方的工具与技能。 | Sidegraph、Serena |
+| **会话级**（`scope: "session"`） | 打开开关不启动进程；每个 **live 会话**首次发起模型回合时启动自己的实例（cwd 为该会话工作目录），不同会话不共享；会话结束即停止。适合进程内有 session id 状态的 Provider。 | Context Mode |
 
 - 设置页：**设置 → 上下文增强**（Settings → Context enhance）
 - 配置持久化：当前 profile 的 Cordis patch（`enabled`）
-- 全局与项目级实例在最后一个使用者释放后空闲 5 分钟自动回收；Provider 关闭或插件卸载时立即全部停止
+- 全局与项目级实例在最后一个使用者释放后空闲 5 分钟自动回收；会话级实例随会话释放立即停止；Provider 关闭或插件卸载时立即全部停止
 
 ## 功能
 
 - **按 Provider 开关**：每张卡片一个开关，同时管理该项目的 MCP 服务与技能组。
 - **原始仓库 / 官网入口**：卡片标题旁有一个外链图标，指向清单的 `homepage`，在新标签页打开；
   图标带本地化的 `aria-label` 与悬停提示。
-- **标签随策略走**：范围徽标（全局 / 项目级）、等待与就绪状态文案都在策略的 `presentation`
+- **类别 / 风险标签**：清单的 `category` 决定类别徽标（上下文增强 / 上下文节省 / 记忆 /
+  护栏），`risks` 决定红色风险徽标（如「执行本机代码」）；标签中英双语由 Host 随状态返回。
+- **标签随策略走**：范围徽标（全局 / 项目级 / 会话级）、等待与就绪状态文案都在策略的 `presentation`
   里（中英双语），随 `state.providers[].presentation` 返回；设置页只负责渲染，不再按
-  `scope` 硬编码文案。项目级不需要在设置页填目录。
+  `scope` 硬编码文案。项目级与会话级都不需要在设置页填目录。
 - **懒加载**：打开开关只写配置并注册零成本的技能清单（全局技能 / 会话作用域技能），**不启动
   MCP 进程**。仅打开/恢复一个会话也不会启动；在会话首次发起模型回合
   （`agent/inbox/claimed`，`agent/pre-step` 兜底）时才按需启动，并在会话释放后空闲回收。
@@ -33,32 +37,40 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
   读取会话工作目录并解析项目根；首个模型回合才启动实例，同项目会话复用（引用计数）。
 - **同一项目根只启动一个**：投影键是规范化 + 解析后的项目根（Windows 忽略大小写），并发的
   子代理、同项目的多个会话共享同一个 MCP 进程与连接。
+- **会话级按会话隔离**：`scope: "session"` 为每个 live 会话启动独立实例，cwd 取会话工作目录；
+  不同会话的实例名、技能与工具可见性都隔离，适合 Context Mode 这类会话状态在进程内的 Provider。
 - **会话级隔离**：目标会话只看到自己项目的 MCP 工具（`mcp__<实例名>__*`）与技能；其它项目的
   工具通过 Agent 作用域的 `tools.restrict({ deny })` 隐藏，技能通过 Agent 作用域注册。
 - **会话切换目录**：`agent/pre-step` 时重新解析项目根，必要时切换到该项目的实例（下一模型步
-  生效）。
+  生效）；会话级实例也会在 cwd 变化时重建。
 - **状态可见**：未开启 / 等待会话工作目录 / 连接中 / 已连接（项目数、工具数）/ 重连中 / 失败；
   失败可点「重试连接」。
 - **即时生效**：开关写入插件的 volatile Config，不重载插件；Host 收到
   `loader/volatile-update` 后对账。
 - **目录数据驱动**：Provider 的范围、项目根解析方式、MCP 启动方式、技能目录都在
   `providers/<id>/provider.json`；见 [docs/PROVIDERS.md](docs/PROVIDERS.md)。
-- **加载策略可插拔**：全局 / 项目级分别位于 `src/host/scopes/global.js` /
-  `project.js`；新增一种加载方式只需新增一个策略模块并在
+- **DSH 工具管线**：Provider 可用清单的 `toolPipeline` 挂接插件内置适配器，通过 DSH 原生的
+  `tools/pre-execute`、`tools/post-execute`、`tools/result` 事件拦截与改写工具调用/结果。
+  Context Mode 适配器会在整文件读取过大时拒绝并给出 `ctx_execute` 调用示例，并把大段文本结果
+  索引后替换为 `ctx_search` 指针（见下文「Context Mode 集成范围」）。
+- **加载策略可插拔**：全局 / 项目级 / 会话级分别位于 `src/host/scopes/global.js` /
+  `project.js` / `session.js`；新增一种加载方式只需新增一个策略模块并在
   `src/host/scopes/index.js` 注册，Hub 与设置页都不用改。
 - **中英双语**：插件元数据、设置页界面与 Provider 描述均有 `en` / `zh`。
 
 ## 内置 Provider
 
-| Provider | 范围 | MCP 启动方式（上游） | 技能 | 前置条件 |
-|---|---|---|---|---|
-| **CodeGraph** 1.6.7 | 全局 | `codegraph serve --mcp`（stdio） | 1 个：`codegraph-explore` | PATH 中有 `codegraph`（`npm i -g @colbymchenry/codegraph`）；目标仓库已 `codegraph init` |
-| **Serena** 2.1.0 | 项目级 | `uvx --from serena-agent==2.1.0 --python 3.13 serena start-mcp-server --context=ide --agent-interface tools --project-from-cwd …`（stdio，关闭 web dashboard） | 1 个：`serena` | `uv/uvx`；首次使用拉取依赖；部分语言需要对应运行时或语言服务器 |
-| **Sidegraph** 0.41.0 | 项目级 | `uvx --from sidegraph==0.41.0 --python 3.13 sidegraph-mcp --repo-root`（stdio） | 14 个：`sidegraph-explain-why`、`sidegraph-record-decision` 等 | `uv/uvx` 与 git；首次使用拉取依赖 |
+| Provider | 类别 | 范围 | MCP 启动方式（上游） | 技能 | 前置条件 |
+|---|---|---|---|---|---|
+| **CodeGraph** 1.6.7 | 上下文增强 | 全局 | `codegraph serve --mcp`（stdio） | 1 个：`codegraph-explore` | PATH 中有 `codegraph`（`npm i -g @colbymchenry/codegraph`）；目标仓库已 `codegraph init` |
+| **Serena** 2.1.0 | 上下文增强 | 项目级 | `uvx --from serena-agent==2.1.0 --python 3.13 serena start-mcp-server --context=ide --agent-interface tools --project-from-cwd …`（stdio，关闭 web dashboard） | 1 个：`serena` | `uv/uvx`；首次使用拉取依赖；部分语言需要对应运行时或语言服务器 |
+| **Sidegraph** 0.41.0 | 上下文增强 | 项目级 | `uvx --from sidegraph==0.41.0 --python 3.13 sidegraph-mcp --repo-root`（stdio） | 14 个：`sidegraph-explain-why`、`sidegraph-record-decision` 等 | `uv/uvx` 与 git；首次使用拉取依赖 |
+| **Context Mode** 2.2.24 | 上下文节省 | 会话级 | `npx --yes context-mode@2.2.24 server --agent gemini`（stdio；DSH 工具管线适配） | 1 个原创使用技能：`context-mode-usage` | Node ≥ 24.15.0 与 `npx`；首次使用拉取 npm 包；`ctx_execute` 会在本机执行代码 |
 
 清单与文案见 [providers/codegraph/provider.json](providers/codegraph/provider.json)、
 [providers/serena/provider.json](providers/serena/provider.json)、
-[providers/sidegraph/provider.json](providers/sidegraph/provider.json)。
+[providers/sidegraph/provider.json](providers/sidegraph/provider.json)、
+[providers/context-mode/provider.json](providers/context-mode/provider.json)。
 
 **关于"技能"来源**
 
@@ -72,8 +84,13 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
   使用手册。本插件提供原创的 `serena` 技能：提醒模型先调用
   `mcp__<server>__initial_instructions` 并遵循手册，同时说明 DSH 的 `mcp__<server>__` 工具
   命名映射。没有搬运 Serena 的代码或手册原文。
-- 因此这里的"技能"不是把 Claude Code 插件原封不动搬过来：**只绑定 MCP 工具 + 技能文本**，
-  不安装任何宿主的 hooks / slash 命令 / 自动注入。
+- Context Mode 上游只带 `/ctx-doctor`、`/ctx-stats`、`/ctx-upgrade` 三个管理型 skill；本插件
+  不搬运它们，而是提供原创的 `context-mode-usage`：说明何时调用 `ctx_execute` /
+  `ctx_batch` / `ctx_index` / `ctx_search`，以及 Hub 自动拦截了哪两类情况。
+- 因此这里的"技能"不是把 Claude Code 插件原封不动搬过来：普通 Provider 只绑定 MCP 工具 +
+  技能文本；Context Mode 另有一个**随本插件发布的 DSH 工具管线适配器**，把上游的
+  PreToolUse / PostToolUse 逻辑映射到 DSH 原生事件，不安装任何宿主的 hooks 文件 / slash
+  命令 / 自动注入。
 
 ## 使用
 
@@ -85,18 +102,25 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
    - **Serena / Sidegraph（项目级）**：状态为「已开启 · 按会话项目根启动」。当某个会话发起
      模型回合时，按它的项目根启动一个 MCP 进程；状态变为
      「MCP 已连接 · N 个项目 · M 个工具」。
+   - **Context Mode（会话级）**：状态为「已开启 · 按会话启动」。当某个会话发起模型回合时，
+     为它启动独立的 `npx --yes context-mode@2.2.24 server --agent gemini` 进程；状态变为
+     「MCP 已连接 · N 个会话 · M 个工具」。不同会话不会共享这个进程，`ctx_upgrade` /
+     `ctx_doctor` 会被隐藏。
    - 仅打开/恢复会话、仅切换开关都不会启动；首个回合才启动。MCP 握手是异步的：技能在启动时
      同步注册，MCP 工具在连接完成后进入工具列表（通常下一次模型步骤 / 下一回合可见）。
 3. **项目根如何确定**：从会话工作目录向上找——Serena 找最近的 `.serena/project.yml` 或 `.git`，
    Sidegraph 找最近的 `.git`；找不到就用会话工作目录本身。因此 `repo/` 与 `repo/pkg/` 的会话
    解析到同一个项目根，共享同一个实例。
 4. **多个会话**：同一项目根的两个会话共享一个进程与连接；不同项目根各自一个进程，并且会话只
-   能看见自己项目的工具与 14 / 1 个技能。子代理同样按 cwd 复用。
+   能看见自己项目的工具与 14 / 1 个技能。子代理同样按 cwd 复用。Context Mode 例外：它是
+   会话级，同一项目根的每个 DSH 会话也会各自启动一个实例。
 5. **会话关闭**：最后一个使用该项目的会话释放后，实例保持 5 分钟热态供重开复用，随后自动卸载；
-   下次使用再懒启动。全局实例同理（按使用它的会话计数）。
-6. **切换目录**：会话中途切换工作目录后，下一次 `agent/pre-step` 会按新项目根重新绑定。
+   下次使用再懒启动。全局实例同理（按使用它的会话计数）；会话级实例随该会话立即停止。
+6. **切换目录**：会话中途切换工作目录后，下一次 `agent/pre-step` 会按新项目根重新绑定（会话级
+   Provider 会用新 cwd 重建自己的实例）。
 7. **关闭开关**：该 Provider 的实例、技能、工具过滤立即撤销（会话内的旧技能文本随历史保留，
-   直到下一轮或压缩）。若 MCP 报错，修正后点「重试连接」，项目级会为所有在线会话重建实例。
+   直到下一轮或压缩）。若 MCP 报错，修正后点「重试连接」，项目级 / 会话级会为所有在线会话
+   重建实例。
 
 配置里只需要 `enabled`（一般由设置页保存，不需要手写）：
 
@@ -108,13 +132,37 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
       codegraph: true
       serena: true
       sidegraph: true
+      context-mode: true
 ```
+
+## Context Mode 集成范围
+
+Context Mode 原生插件由 hooks + MCP server + 管理技能组成。本插件用 DSH 原生能力重做其中
+与工具调用有关的部分：
+
+- **启动**：`scope: "session"`，每个 live 会话在该 Provider 启用后的首次模型回合启动
+  `npx --yes context-mode@2.2.24 server --agent gemini`，`cwd` 为该会话的工作目录。
+  上游没有 DSH 适配器，`--agent gemini` 只是让它按 spawn cwd 解析项目并启用进程内 session id；
+  因此隐藏了会按 Gemini 配置工作的 `ctx_doctor` / `ctx_upgrade`。
+- **自动大文件读取拦截**：`tools/pre-execute` 对 `read` 的整文件读取（未提供 `offset` /
+  `limit`）在文件超过 16 KiB 时返回 deny，reason 里给出可直接复制的 `ctx_execute` 调用示例，
+  同时说明可以用分页读取。显式分页的 `read` 放行。
+- **自动大结果外置**：`tools/post-execute` 对成功的纯文本结果（非 `read` / `read_image`，非
+  Context Mode 自己的工具）在超过 4 KiB 时，通过该会话实例的 `ctx_index` 写入索引，并把
+  模型可见内容替换为「已索引 + 用 `ctx_search` 查询」的短指针。`tools/result` 仅用于适配器
+  统计；`ctx_*` 工具的显式调用仍全部保留。
+- **不做**：不安装上游的 `SessionStart` / `UserPromptSubmit` / `PreCompact` hooks 文件，不
+  实现自动的会话续接 / 压缩快照恢复；`ctx_resume` 只返回 Context Mode 自己在本会话记录到的
+  内容。Hub 自动拦截的调用也不会出现在上游 `ctx_stats` 的 hook 节省统计里。
+- **安全**：`ctx_execute` / `ctx_batch` 以当前用户身份在本机运行代码，不受 DSH 文件沙箱限制；
+  卡片上有「执行本机代码」风险徽标。首次使用会下载固定版本 npm 包；需要 Node ≥ 24.15.0。
 
 ## 添加更多 Provider
 
 1. 新建 `providers/<id>/provider.json`，填 `name` / `description` / `serverName` / `scope`
-   （`global` 或 `project`）/ `mcp` / `skills`；项目级可指定 `projectRoot`
-   （`cwd` / `git` / `serena`）。其它可选字段：`requirements`、`skillNote`、`projectRoot`。
+   （`global` / `project` / `session`）/ `mcp` / `skills`；项目级可指定 `projectRoot`
+   （`cwd` / `git` / `serena`）。其它可选字段：`requirements`、`skillNote`、`category`、
+   `risks`、`toolPipeline`、`tools.deny`。
 2. 把 `SKILL.md` 放进 `providers/<id>/skills/<name>/`（允许 `resources/`、`scripts/` 等子目录）。
    正文里的 `{{tool:<raw>}}` 与 `{{server}}` 在注册时替换为实际实例的 serverName。
 3. 运行 `npm run check`（或 `node scripts/check.mjs`），重新加载插件后设置页会出现新卡片，
@@ -128,22 +176,27 @@ DeepSeek Harness（DSH）的**上下文增强 Provider 中心**。把 CodeGraph�
 [docs/PROVIDERS.md](docs/PROVIDERS.md#新增一种加载策略)。
 
 > 发布后的包不会自动热更新：新增 Provider 后要发新版本（或本地链接开发时重新加载插件 /
-> 重启宿主）。Provider 只决定"怎么启动 MCP、附带哪些技能"，不执行任意插件代码。
+> 重启宿主）。普通 Provider 只决定"怎么启动 MCP、附带哪些技能"；需要 DSH 工具管线的
+> Provider 只能引用随插件发布的内置适配器，不执行 Provider 目录里的任意代码。
 
 ## 工作方式
 
 ```
 index.js                       Host 入口：inject skills/mcpManager/tools + dsh-scope，Config（enabled，volatile）
-src/host/catalog.js            读取 providers/*/provider.json 与技能（scope 校验与专属字段交给策略注册表）
+src/host/catalog.js            读取 providers/*/provider.json 与技能（scope / category / risks / tools / toolPipeline 校验）
 src/host/frontmatter.js        SKILL.md 的轻量 front matter 解析（无运行时依赖）
-src/host/hub.js                生命周期事件路由 + 策略装配 + 状态合并；不按 scope 写分支
-src/host/scopes/index.js       加载策略注册表（global / project）；策略自带 presentation 标签
+src/host/hub.js                生命周期事件路由 + 策略装配 + 状态合并 + DSH 工具管线路由
+src/host/scopes/index.js       加载策略注册表（global / project / session）；策略自带 presentation 标签
 src/host/scopes/global.js      全局策略：单实例、外部复用、懒启动、空闲回收
 src/host/scopes/project.js     项目级策略：项目根实例池、会话绑定、工具/技能隔离、哈希实例名
+src/host/scopes/session.js     会话级策略：每个 live 会话独立实例、随会话停止、cwd 变更重建
 src/host/scopes/shared.js      策略共用工具：MCP 条目构建、状态归一化、中英文案
+src/host/pipelines/index.js    工具管线适配器注册表
+src/host/pipelines/context-mode.js  Context Mode 的 pre/post/result 适配器（DSH 事件 → ctx_* 行为）
+src/host/taxonomy.js           category / risk 的中英标签
 src/host/http.js               /api/context-enhance/state（GET）、/toggle、/retry（POST，需登录）
-client.js                      设置页：渲染策略提供的徽标/状态文案、卡片、开关、状态轮询
-providers/                    CodeGraph / Serena / Sidegraph 的清单、技能与许可证声明
+client.js                      设置页：类别 / 风险 / 范围徽标，策略提供的状态文案、卡片、开关、轮询
+providers/                    CodeGraph / Serena / Sidegraph / Context Mode 的清单、技能与许可证声明
 scripts/check.mjs              不依赖宿主的静态自检
 test/                          node --test 单元测试
 ```
@@ -188,6 +241,21 @@ test/                          node --test 单元测试
   `presentation.badge` / `waiting` / `detail` / `ready` / `readyNoCount`（`{ en, zh }`），并
   用 `showDetailWhenActive`、`showSkillsLoaded` 决定详情与技能计数的显示位置。新增策略或语言
   只需改策略模块。
+- **会话级策略**（`src/host/scopes/session.js`）：与项目级同样只在 `activate()`（首次
+  `agent/inbox/claimed` / `agent/pre-step`）时登记 MCP 实例与 Agent 作用域技能；实例只属于
+  该会话，`agent/disposed` 时立即卸载。实例名带会话与序号哈希，cwd 变更时下一次 `pre-step`
+  会替换实例。`refreshRestrictions` 同时应用「其它会话实例的工具」与清单 `tools.deny` 的隐藏。
+- **工具管线**（`src/host/pipelines/`）：Hub 在 `start()` 注册
+  `tools/pre-execute` / `tools/post-execute` / `tools/result` 监听；每个 Agent 的活跃
+  Provider 实例通过 `attachCapabilities()` / `detachCapabilities()` 维护自己的适配器附件。
+  pre-execute 先 `await next()`，只在基础决策为 `allow` 时让适配器返回 `deny` / `ask`；
+  post-execute 同样先取基础 `accept`，再依次让适配器改写结果。适配器通过 Hub 的
+  `callTool()` 做内部 MCP 调用（不写会话日志、带重入保护），失败按 fail-open 保留原结果。
+  新增一种适配器在 `src/host/pipelines/index.js` 注册；Provider 清单只引用 id。
+- **Context Mode 适配器**：`preExecute` 只拦截超过 16 KiB 的整文件 `read`（带 `offset` /
+  `limit` 的分页读取放行），`postExecute` 对超过 4 KiB 的纯文本结果调用同一实例的
+  `ctx_index` 并替换为 `ctx_search` 指针，`read` / `read_image` / `ctx_*` 自身不替换。
+  `ctx_upgrade` / `ctx_doctor` 由 `tools.deny` 隐藏。
 - **设置页 API**：`/api/context-enhance/state`（GET）、`/toggle`、`/retry`（POST JSON，同源 +
   已登录会话）。状态每 1.5 秒轮询一次，仅在存在开始/重连/等待使用的 Provider 时运行。
 
@@ -204,21 +272,29 @@ test/                          node --test 单元测试
   会话时，`uvx`、Serena 语言服务器等资源会线性增长。这是按项目隔离的代价。
 - **Serena 的语言服务器按需启动**：首次符号操作可能较慢；对应语言的运行时或语言服务器
   缺失时 Serena 工具会报错，本插件只启动 MCP 服务，不预装语言服务器。
-- **没有 hooks 自动化**：Claude Code / Codex 的 SessionStart 记忆地图、Stop 捕获提醒、
-  文件读前注入等不在本插件里；Sidegraph 的 27 个 MCP 工具与 14 个技能仍可用，模型需要按技能
-  文本显式调用。`sidegraph-setup` 中依赖宿主 hooks 的步骤请按运行说明忽略。
-- **上游版本是固定的**：`sidegraph==0.41.0`、`serena-agent==2.1.0`、CodeGraph 1.6.7（测试
-  版本）。升级上游前先在沙盒里改版本实测；技能文本与 MCP 工具可能随上游变化。
+- **没有上游 hooks 文件自动化**：除 Context Mode 的 DSH 工具管线适配外，Claude Code / Codex
+  的 SessionStart 记忆地图、Stop 捕获提醒、文件读前注入等不在本插件里；Sidegraph 的 27 个
+  MCP 工具与 14 个技能仍可用，模型需要按技能文本显式调用。`sidegraph-setup` 中依赖宿主
+  hooks 的步骤请按运行说明忽略。
+- **Context Mode 只映射部分 hooks**：只通过 DSH 的 `tools/pre-execute` /
+  `tools/post-execute` / `tools/result` 映射大文件读取与大结果替换；上游的 SessionStart、
+  UserPromptSubmit、PreCompact 日志/快照/自动 `ctx_resume` 不在本插件里，`ctx_stats` 也不会
+  统计 Hub 拦截为 hook 节省。MCP `instructions` 仍按 DSH mcp-client 的通用行为作为全局 prompt
+  section 注入，所有会话都会看到 Context Mode 的使用说明（即使该会话还没有自己的实例）。
+- **上游版本是固定的**：`sidegraph==0.41.0`、`serena-agent==2.1.0`、CodeGraph 1.6.7、
+  `context-mode==2.2.24`（测试版本）。升级上游前先在沙盒里改版本实测；技能文本与 MCP 工具
+  可能随上游变化。
 - **远端执行主机未适配**：项目根按本机文件系统路径解析并启动本机 MCP 进程；使用远端执行主机的
   会话应视为不支持项目级自动实例（本地子代理 / 本地会话正常工作）。
 - **只在本地注册**：不写入用户的 `cordis.patch.yml` 外部 MCP 行、不修改 `~/.dsh/AGENTS.md`、
-  不安装上游 CLI、不运行 `codegraph init` / `sidegraph-init`。索引与 `.sidegraph`/`.serena`
-  的初始化仍由用户按上游文档完成。
+  不安装上游 CLI、不运行 `codegraph init` / `sidegraph-init`。Context Mode 通过
+  `npx --yes context-mode@2.2.24` 运行（缓存由 npm 管理），不写入全局 npm；索引目录仍是
+  上游自己的 `~/.context-mode`。索引与 `.sidegraph`/`.serena` 的初始化仍由用户按上游文档完成。
 - **同名外部 MCP 复用**只适用于全局 Provider（如 CodeGraph）：本插件无法停掉外部服务；关闭开关
   只撤销自己的技能。外部服务被禁用/删除时，下一次对账会自动改注册/启动自己的同名服务（首选
   名被占用则用 `<name>-enhance`）。如果外部同名独立行尚未产出任何工具（连接中/失败），工具
   前缀识别不到它，本插件可能注册失败并显示错误；先让外部行连上或停用它，再点「重试连接」。
-  项目级实例使用带哈希的唯一名，不会与手动配置的 `serena` / `sidegraph` 行冲突。
+  项目级 / 会话级实例使用带哈希的唯一名，不会与手动配置的 `serena` / `sidegraph` 行冲突。
 
 ## 检查与测试
 
@@ -247,7 +323,7 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 
 在隔离沙盒 `enhance`（DSH 0.3.0-rc.4，profile `sb-enhance`，端口 3101）中验证：
 
-- 插件激活成功、无激活警告；设置页 3 张卡片的范围徽标正确显示：CodeGraph「全局」，
+- 插件激活成功、无激活警告；设置页原有 3 张卡片的范围徽标正确显示：CodeGraph「全局」，
   Serena 与 Sidegraph「项目级」；卡片上没有仓库目录输入框。
 - **懒加载（全局 + 项目级）**：在已有 live 会话的情况下打开 3 个 Provider 开关，等待后状态仍为
   `waiting`（`mcpSource: null`），项目级实例列表为空——只打开开关、只打开/恢复会话不会启动
@@ -273,17 +349,27 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
   CodeGraph `mcpSource: null`，Sidegraph `instances: []`；页面分别显示
   「已开启 · 会话使用时启动」「已开启 · 按会话项目根启动」。关闭后均回到 `off`。
   本次复验未重新执行真实模型回合（启动/复用/回收生命周期由单元测试覆盖）。
-- 本地：`npm test` **24/24**；`node scripts/check.mjs` 通过；`dsh_project_check` 12/12；
+- **Context Mode 接入复验**：设置页第 4 张卡片出现 `Context Mode`，带「上下文节省 / 会话级 /
+  执行本机代码」徽标与 1 个技能。只打开开关时状态为 `waiting`、`instances: []`；向一个已有
+  会话发送一条消息后（该沙盒当前模型凭据返回 `MISSING_CREDENTIAL`，但模型的 claimed /
+  pre-step 已发生），Context Mode 以 `context-mode-52268920f96d` 启动并变为
+  `ready · 1 个会话 · 9 个工具`，设置页显示「MCP 已连接 · 1 个会话 · 9 个工具」。关闭开关后
+  回到 `off`、实例数为 0。自动 pre-execute 拒绝大文件读取、post-execute 调 `ctx_index` 并
+  替换为大结果指针的行为由单元测试验证；由于沙盒没有可用模型，未在真实模型回合中验证自动
+  拦截（只验证了真实 MCP 启动与会话级作用域）。
+- 本地：`npm test` **26/26**；`node scripts/check.mjs` 通过；`dsh_project_check` 12/12；
   `dsh_plugin_check` 0 fail、2 个预期 warn。
 
 尚未验证（如实说明）：英文界面与深色主题下的观感、模型在真实对话中实际调用的结果、首个模型
 请求是否已包含刚启动的 MCP 工具（工具捕获在连接完成前发生，通常下一次模型步骤 / 下一回合
 才出现，技能是同步注册的）、Serena 符号操作实际调用的语言服务器、真实等待 5 分钟的空闲回收
-（单元测试用缩短的 TTL 验证了同样路径）、真实桌面 profile 里对已有 CodeGraph 独立行的复用
-（只有单元测试）、npm 发布后的安装。
+  （单元测试用缩短的 TTL 验证了同样路径）、真实桌面 profile 里对已有 CodeGraph 独立行的复用
+  （只有单元测试）、Context Mode 的自动 pre/post 工具管线在真实模型回合中的触发与
+  `ctx_index` / `ctx_search` 实际往返（沙盒无可用模型，只有单元测试覆盖）、npm 发布后的安装。
 
 ## 许可
 
 本插件代码为 MIT（见 [LICENSE](LICENSE)）。内置的第三方技能与说明来自 CodeGraph（MIT）与
 Sidegraph（Apache-2.0）；Serena 仅通过 `uvx` 在用户机器上启动（GPL-3.0-or-later，未内嵌其
-代码）。逐项归去见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+代码）；Context Mode 仅通过 `npx` 启动（Elastic-2.0，未内嵌其代码或技能文本）。逐项归去见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -46,6 +46,22 @@ texts are kept beside the vendored material.
 - The `serena-agent` Python package and its language servers are installed or
   fetched by `uvx` on the user's machine, not bundled.
 
+## Context Mode
+
+- Project: <https://github.com/mksglu/context-mode>
+- Pinned upstream version: 2.2.24
+- License: Elastic License 2.0 (`LICENSE` in the upstream repository)
+- What is used here: the pinned npm launch command
+  `npx --yes context-mode@2.2.24 server --agent gemini` and the public `ctx_*`
+  MCP tool names. The DSH tool-pipeline adapter and the skill
+  `providers/context-mode/skills/usage/SKILL.md` are original code/text written
+  for this plugin; no upstream program code, hook scripts, or skill text is
+  redistributed.
+- The `context-mode` npm package and its local SQLite data are fetched and kept
+  by `npx` / the upstream tool on the user's machine, not bundled. This plugin
+  runs the local OSS package only; it does not run the separately hosted
+  Context Mode Gateway CLI.
+
 ## Notes
 
 - "DeepSeek Harness", "DSH", "MCP" and other names are the property of their

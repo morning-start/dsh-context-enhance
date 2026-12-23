@@ -10,6 +10,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseFrontmatter } from './frontmatter.js'
 import { defaultScopeDefinitions, resolveScope } from './scopes/index.js'
+import { categoryIds, riskIds } from './taxonomy.js'
+import { toolPipelineIds } from './pipelines/index.js'
 
 export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
 export const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
@@ -118,6 +120,27 @@ function loadProvider(providerDir, id) {
     ? definition.normalizeManifest(manifest, id)
     : {}
 
+  const category = manifest.category ?? 'augment'
+  if (typeof category !== 'string' || !categoryIds.includes(category)) {
+    throw new Error(`provider "${id}" category must be one of: ${categoryIds.join(', ')}`)
+  }
+  const risks = manifest.risks ?? []
+  if (!Array.isArray(risks) || risks.some(risk => typeof risk !== 'string' || !riskIds.includes(risk))) {
+    throw new Error(`provider "${id}" risks must be an array of: ${riskIds.join(', ')}`)
+  }
+  const toolPipeline = manifest.toolPipeline
+  if (toolPipeline !== undefined && (typeof toolPipeline !== 'string' || !toolPipelineIds.includes(toolPipeline))) {
+    throw new Error(`provider "${id}" toolPipeline must be one of: ${toolPipelineIds.join(', ')}`)
+  }
+  const tools = manifest.tools ?? {}
+  if (tools === null || typeof tools !== 'object' || Array.isArray(tools)) {
+    throw new Error(`provider "${id}" tools must be an object`)
+  }
+  const deny = tools.deny ?? []
+  if (!Array.isArray(deny) || deny.some(name => typeof name !== 'string' || name === '')) {
+    throw new Error(`provider "${id}" tools.deny must be an array of non-empty tool names`)
+  }
+
   const skills = loadSkills(providerDir, id, manifest)
 
   return {
@@ -131,6 +154,10 @@ function loadProvider(providerDir, id) {
     serverName,
     scope,
     ...scopeFields,
+    category,
+    risks: [...new Set(risks)],
+    toolPipeline,
+    tools: { deny: [...new Set(deny)] },
     mcp,
     skillNote: typeof manifest.skillNote === 'string'
       ? manifest.skillNote

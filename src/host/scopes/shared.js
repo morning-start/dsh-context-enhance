@@ -7,6 +7,9 @@
  * to the strategy registered for a provider's `scope`.
  */
 
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 /** How long an instance stays warm after its last session is gone. */
 export const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 export const MAX_INSTANCE_NAME = 32
@@ -20,6 +23,28 @@ const MCP_ENTRY_KEYS = [
 
 export function messageOf(error) {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** Canonical absolute path; tolerant of a directory that vanished. */
+export function canonicalDir(path) {
+  const absolute = resolve(path)
+  try { return realpathSync.native(absolute) } catch { return absolute }
+}
+
+/** The session's working directory, preferring DSH's workingDirectory service. */
+export function readSessionCwd(ctx, agent) {
+  try {
+    const service = ctx.get('workingDirectory')
+    if (service && typeof service.get === 'function') {
+      const cwd = service.get(agent.session)
+      if (typeof cwd === 'string' && cwd !== '') return cwd
+    }
+  } catch { /* fall through to the session header */ }
+  try {
+    const cwd = agent?.session?.header?.cwd
+    if (typeof cwd === 'string' && cwd !== '') return cwd
+  } catch { /* ignore */ }
+  return undefined
 }
 
 /** A UI string available in both locales. */

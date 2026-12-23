@@ -163,6 +163,9 @@ export function createGlobalScope({ host, providers }) {
         rec.error = `MCP 注册失败：${messageOf(error)}`
       }
     }
+    if (agent !== undefined && rec.error === null) {
+      host.attachCapabilities?.(agent, provider, { serverName: rec.serverName, scope: 'global' })
+    }
     return rec
   }
 
@@ -171,6 +174,7 @@ export function createGlobalScope({ host, providers }) {
     if (rec === undefined) return
     records.delete(id)
     await stopInstance(rec)
+    for (const agent of rec.users) host.detachCapabilities?.(agent, id)
     rec.users.clear()
     for (const dispose of rec.skillDisposers.reverse()) {
       try { await dispose() } catch (error) { warn(`[context-enhance] skill unmount failed for ${id}: ${messageOf(error)}`) }
@@ -208,7 +212,10 @@ export function createGlobalScope({ host, providers }) {
 
   function onAgentDisposed(agent) {
     for (const rec of records.values()) {
-      if (rec.users.delete(agent)) scheduleIdle(rec)
+      if (rec.users.delete(agent)) {
+        host.detachCapabilities?.(agent, rec.id)
+        scheduleIdle(rec)
+      }
     }
   }
 

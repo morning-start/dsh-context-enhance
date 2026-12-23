@@ -1,0 +1,44 @@
+{
+  "id": "context-mode",
+  "name": "Context Mode",
+  "description": {
+    "en": "Keep large tool output out of the context window: run or index data locally, then search a SQLite FTS5 index. The hub intercepts large DSH reads and large tool results through its tool pipeline; context-mode's own ctx_* tools remain available for explicit use.",
+    "zh": "把大段工具输出挡在上下文窗口外：在本地运行或索引数据，再从 SQLite FTS5 索引检索。本插件会通过 DSH 工具管线拦截大文件读取与大段工具结果，同时保留 context-mode 原生 ctx_* 工具供模型显式调用。"
+  },
+  "homepage": "https://github.com/mksglu/context-mode",
+  "upstreamVersion": "2.2.24",
+  "serverName": "context-mode",
+  "category": "saving",
+  "risks": [
+    "host-exec"
+  ],
+  "requirements": {
+    "en": "Requires Node 24.15.0 or newer and npm/npx; the pinned context-mode@2.2.24 package is fetched on first use. Its ctx_execute/ctx_batch tools run code on this machine as your user (outside DSH's file sandbox). No automatic session resume/compaction hook is installed; use the ctx_* tools or the automatic read/result interception provided by the hub.",
+    "zh": "需要 Node 24.15.0 或更新版本以及 npm/npx；首次使用会拉取固定版本 context-mode@2.2.24。它的 ctx_execute / ctx_batch 会以当前用户身份在本机运行代码（不受 DSH 文件沙箱限制）。本集成不安装自动会话续接 / 压缩钩子，只提供 ctx_* 工具与 Hub 自动的大文件读取、大结果拦截。"
+  },
+  "mcp": {
+    "transport": "stdio",
+    "command": "npx",
+    "args": [
+      "--yes",
+      "context-mode@2.2.24",
+      "server",
+      "--agent",
+      "gemini"
+    ],
+    "startupTimeoutMs": 300000,
+    "toolLoading": "eager"
+  },
+  "scope": "session",
+  "toolPipeline": "context-mode",
+  "tools": {
+    "deny": [
+      "ctx_upgrade",
+      "ctx_doctor"
+    ]
+  },
+  "skills": {
+    "dir": "skills",
+    "namePrefix": "context-mode-"
+  }
+}

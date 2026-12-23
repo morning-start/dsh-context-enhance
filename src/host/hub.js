@@ -19,6 +19,8 @@
 import { HubError } from './errors.js'
 import { defaultScopeDefinitions, resolveScope } from './scopes/index.js'
 import { DEFAULT_IDLE_TTL_MS, buildMcpEntry, messageOf } from './scopes/shared.js'
+import { categoryView, riskView } from './taxonomy.js'
+import { getToolPipeline } from './pipelines/index.js'
 
 export const ROW_ID = 'dsh-context-enhance'
 export { HubError }
@@ -105,6 +107,167 @@ export function createHub({
     return scope === provider.scope ? provider : { ...provider, scope }
   })
 
+  // ------------------------------------------------------- tool pipelines
+
+  /** agent -> Map(providerId -> attachment). */
+  const pipelineAttachments = new Map()
+  /** Internal MCP calls made by an adapter; never intercepted by the pipeline. */
+  const internalCallIds = new Set()
+  let internalCallSeq = 0
+
+  function attachCapabilities(agent, provider, info) {
+    if (typeof provider.toolPipeline !== 'string') return
+    const adapter = getToolPipeline(provider.toolPipeline)
+    if (adapter === undefined) {
+      warn(`[context-enhance] unknown tool pipeline "${provider.toolPipeline}" for ${provider.id}`)
+      return
+    }
+    let map = pipelineAttachments.get(agent)
+    if (map === undefined) { map = new Map(); pipelineAttachments.set(agent, map) }
+    const signature = `${info.serverName}\0${info.cwd ?? ''}\0${info.scope ?? ''}\0${provider.toolPipeline}`
+    const existing = map.get(provider.id)
+    if (existing !== undefined && existing.signature === signature) return
+    map.set(provider.id, {
+      provider,
+      adapter,
+      instance: { ...info },
+      signature,
+      state: typeof adapter.createState === 'function' ? adapter.createState() : undefined,
+    })
+  }
+
+  function detachCapabilities(agent, providerId) {
+    const map = pipelineAttachments.get(agent)
+    if (map === undefined) return
+    map.delete(providerId)
+    if (map.size === 0) pipelineAttachments.delete(agent)
+  }
+
+  function detachAllCapabilities(agent) {
+    pipelineAttachments.delete(agent)
+  }
+
+  function attachmentsFor(agent) {
+    const map = pipelineAttachments.get(agent)
+    if (map === undefined) return []
+    return [...map.values()].sort((a, b) => (a.adapter.priority ?? 100) - (b.adapter.priority ?? 100))
+  }
+
+  function unwrapCallResult(callResult) {
+    if (callResult !== null && typeof callResult === 'object'
+      && callResult.result !== null && typeof callResult.result === 'object'
+      && ('isError' in callResult.result || 'content' in callResult.result)) {
+      return callResult.result
+    }
+    return callResult
+  }
+
+  function contentText(content) {
+    if (!Array.isArray(content)) return ''
+    return content
+      .filter(block => block !== null && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string')
+      .map(block => block.text)
+      .join('\n')
+  }
+
+  /**
+   * Call one tool exposed by the provider's own MCP instance. The call uses
+   * `ctx.tools.execute` without a session log, so it is a real tool dispatch
+   * but never becomes a durable tool row of the conversation.
+   */
+  async function callProviderTool(exec, attachment, rawName, args) {
+    let tools
+    try { tools = ctx.get('tools') } catch { tools = undefined }
+    if (tools === undefined || tools === null || typeof tools.execute !== 'function') {
+      return { ok: false, error: 'tools service is unavailable' }
+    }
+    const callId = `context-enhance-internal-${++internalCallSeq}`
+    internalCallIds.add(callId)
+    try {
+      const batch = await tools.execute({
+        calls: [{
+          type: 'tool-call',
+          id: callId,
+          name: `mcp__${attachment.instance.serverName}__${rawName}`,
+          arguments: JSON.stringify(args ?? {}),
+        }],
+        signal: exec.signal,
+        agent: exec.agent,
+      })
+      const raw = batch?.results?.[0]
+      const outcome = unwrapCallResult(raw)
+      if (outcome === null || typeof outcome !== 'object') {
+        return { ok: false, error: 'provider tool returned no result' }
+      }
+      const text = contentText(outcome?.content)
+      if (outcome?.isError === true) {
+        return { ok: false, error: text || 'provider tool returned an error', text }
+      }
+      if (outcome?.error !== undefined && outcome?.error !== null) {
+        return { ok: false, error: String(outcome.error.message ?? outcome.error), text }
+      }
+      return { ok: true, text }
+    } catch (error) {
+      return { ok: false, error: messageOf(error) }
+    } finally {
+      internalCallIds.delete(callId)
+    }
+  }
+
+  async function handleToolsPreExecute(exec, next) {
+    const decision = await next()
+    if (closed || decision?.kind !== 'allow') return decision
+    if (!exec || exec.agent === undefined || internalCallIds.has(exec.callId)) return decision
+    for (const attachment of attachmentsFor(exec.agent)) {
+      const { adapter, instance, provider, state } = attachment
+      if (typeof adapter.preExecute !== 'function') continue
+      try {
+        const outcome = await adapter.preExecute({
+          exec, instance, provider, state,
+          callTool: (name, args) => callProviderTool(exec, attachment, name, args),
+        })
+        if (outcome !== null && typeof outcome === 'object' && ['deny', 'ask', 'cancel'].includes(outcome.kind)) return outcome
+      } catch (error) {
+        if (state !== undefined) state.errors += 1
+        warn(`[context-enhance] ${provider.id} pre-execute adapter failed: ${messageOf(error)}`)
+      }
+    }
+    return decision
+  }
+
+  async function handleToolsPostExecute(exec, result, next) {
+    let decision = await next()
+    if (closed || decision?.kind !== 'accept') return decision
+    if (!exec || exec.agent === undefined || internalCallIds.has(exec.callId)) return decision
+    for (const attachment of attachmentsFor(exec.agent)) {
+      const { adapter, instance, provider, state } = attachment
+      if (typeof adapter.postExecute !== 'function') continue
+      try {
+        const overridden = await adapter.postExecute({
+          exec, result, decision, instance, provider, state,
+          callTool: (name, args) => callProviderTool(exec, attachment, name, args),
+        })
+        if (overridden !== null && typeof overridden === 'object' && overridden.kind === 'accept') decision = overridden
+      } catch (error) {
+        if (state !== undefined) state.errors += 1
+        warn(`[context-enhance] ${provider.id} post-execute adapter failed: ${messageOf(error)}`)
+      }
+    }
+    return decision
+  }
+
+  function handleToolsResult(exec, result) {
+    if (closed || !exec || exec.agent === undefined || internalCallIds.has(exec.callId)) return
+    for (const attachment of attachmentsFor(exec.agent)) {
+      const { adapter, instance, provider, state } = attachment
+      if (typeof adapter.onResult !== 'function') continue
+      try { adapter.onResult({ exec, result, instance, provider, state }) } catch (error) {
+        if (state !== undefined) state.errors += 1
+        warn(`[context-enhance] ${provider.id} result adapter failed: ${messageOf(error)}`)
+      }
+    }
+  }
+
   const host = {
     ctx,
     idleTtlMs,
@@ -113,6 +276,8 @@ export function createHub({
     toolNames,
     buildEntry: buildMcpEntry,
     agentState: agent => agents.get(agent),
+    attachCapabilities,
+    detachCapabilities,
   }
 
   /** scope id -> strategy instance (see src/host/scopes/index.js for the contract). */
@@ -166,6 +331,7 @@ export function createHub({
     for (const strategy of strategies.values()) {
       try { strategy.onAgentDisposed?.(agent, state) } catch (error) { warn(`[context-enhance] ${strategy.scope} agent/disposed handler failed: ${messageOf(error)}`) }
     }
+    detachAllCapabilities(agent)
     if (state === undefined) return
     agents.delete(agent)
     if (state.scope !== undefined) {
@@ -211,6 +377,8 @@ export function createHub({
     return {
       id: provider.id,
       scope: provider.scope,
+      category: categoryView(provider.category ?? 'augment'),
+      risks: (provider.risks ?? []).map(riskView),
       name: provider.name,
       description: provider.description,
       homepage: provider.homepage ?? null,
@@ -304,6 +472,8 @@ export function createHub({
         try { await state.scope.dispose() } catch { /* ignore */ }
       }
     }
+    pipelineAttachments.clear()
+    internalCallIds.clear()
     agents.clear()
   }
 
@@ -326,6 +496,11 @@ export function createHub({
       }
       return next()
     })
+    if (providers.some(provider => typeof provider.toolPipeline === 'string')) {
+      ctx.on('tools/pre-execute', (exec, next) => handleToolsPreExecute(exec, next))
+      ctx.on('tools/post-execute', (exec, result, next) => handleToolsPostExecute(exec, result, next))
+      ctx.on('tools/result', (exec, result) => { handleToolsResult(exec, result) })
+    }
     ctx.effect(() => async () => {
       closed = true
       try { await chain } catch { /* already logged */ }

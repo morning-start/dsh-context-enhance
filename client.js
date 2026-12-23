@@ -149,6 +149,17 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-brand-text, var(--dsw-alias-brand-primary));
   font-weight: 500;
 }
+.ce-badge-category {
+  border-color: currentColor;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
+}
+.ce-badge-category[data-category='saving'] { color: var(--dsw-alias-state-success-primary, #22946e); }
+.ce-badge-category[data-category='guard'] { color: var(--dsw-alias-state-warning-primary, #c98a1b); }
+.ce-badge-risk {
+  border-color: currentColor;
+  color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary, #c94a4a));
+}
 .ce-card-desc { margin: 0; color: var(--dsw-alias-label-primary); }
 .ce-card-meta { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
 .ce-card-req { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
@@ -416,6 +427,7 @@ window.__ModuleLoader__.load({
           const values = {
             count: provider.toolCount ?? 0,
             projects: Array.isArray(provider.instances) ? provider.instances.length : 0,
+            sessions: Array.isArray(provider.instances) ? provider.instances.length : 0,
           }
           const readyTemplate = provider.toolCount === null || provider.toolCount === undefined
             ? pick(presentation.readyNoCount, lang)
@@ -461,6 +473,17 @@ window.__ModuleLoader__.load({
             ? provider.presentation
             : {}
           const scopeBadge = pick(presentation.badge, lang) || provider.scope
+          const category = provider.category && typeof provider.category === 'object'
+            ? provider.category
+            : null
+          const categoryBadge = category
+            ? h('span', {
+              key: 'category',
+              className: 'ce-badge ce-badge-category',
+              'data-category': category.id,
+            }, pick(category.label, lang) || category.id)
+            : null
+          const risks = Array.isArray(provider.risks) ? provider.risks.filter(risk => risk && typeof risk === 'object') : []
           const busy = busyId === provider.id
           const locked = busyId !== null
           const canRetry = provider.phase === 'failed' || provider.phase === 'error'
@@ -487,11 +510,17 @@ window.__ModuleLoader__.load({
                 h('h3', { key: 'title', id: 'ce-title-' + provider.id, className: 'ce-card-title' }, name),
                 homepage,
               ]),
+              categoryBadge,
               h('span', {
                 key: 'scope',
                 className: 'ce-badge ce-badge-scope',
                 'data-scope': provider.scope,
               }, scopeBadge),
+              ...risks.map((risk, index) => h('span', {
+                key: 'risk-' + (risk.id ?? index),
+                className: 'ce-badge ce-badge-risk',
+                'data-risk': risk.id,
+              }, pick(risk.label, lang) || risk.id)),
               h('span', { key: 'mcp', className: 'ce-badge' }, 'MCP'),
               h('span', { key: 'skills', className: 'ce-badge' }, t('badge.skills', { count: provider.skills.length })),
             ]),

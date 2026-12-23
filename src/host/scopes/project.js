@@ -8,10 +8,10 @@
  * own agent scope and can only see its own project's MCP tools.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { buildSkillRegistration } from '../skills.js'
-import { loc, MAX_INSTANCE_NAME, messageOf, summarizeStatus } from './shared.js'
+import { canonicalDir, loc, MAX_INSTANCE_NAME, messageOf, readSessionCwd, summarizeStatus } from './shared.js'
 
 export const projectScopeId = 'project'
 
@@ -40,12 +40,6 @@ export function normalizeProjectManifest(manifest, id) {
     throw new Error(`provider "${id}" projectRoot must be "cwd", "git" or "serena"`)
   }
   return { projectRoot }
-}
-
-/** Canonical absolute path; tolerant of a directory that vanished. */
-function canonicalDir(path) {
-  const absolute = resolve(path)
-  try { return realpathSync.native(absolute) } catch { return absolute }
 }
 
 /** Walk up from `start` until a directory containing any marker exists. */
@@ -97,21 +91,6 @@ export function createProjectScope({ host, providers }) {
 
   const warn = host.warn
   const enabledOf = id => host.enabledOf(id)
-
-  function readCwd(agent) {
-    try {
-      const service = ctx.get('workingDirectory')
-      if (service && typeof service.get === 'function') {
-        const cwd = service.get(agent.session)
-        if (typeof cwd === 'string' && cwd !== '') return cwd
-      }
-    } catch { /* fall through to the session header */ }
-    try {
-      const cwd = agent?.session?.header?.cwd
-      if (typeof cwd === 'string' && cwd !== '') return cwd
-    } catch { /* ignore */ }
-    return undefined
-  }
 
   function bindingOf(agent, state) {
     let binding = bindings.get(agent)
@@ -187,12 +166,13 @@ export function createProjectScope({ host, providers }) {
     binding.assignments.delete(providerId)
     assignment.instance.users.delete(binding.agent)
     disposeSkillDisposers(assignment)
+    host.detachCapabilities?.(binding.agent, providerId)
     if (assignment.instance.users.size === 0) scheduleIdle(assignment.instance)
     return assignment
   }
 
   function assignAgentProvider(binding, provider) {
-    const cwd = readCwd(binding.agent)
+    const cwd = readSessionCwd(ctx, binding.agent)
     if (cwd === undefined) return
     let root
     try {
@@ -228,6 +208,7 @@ export function createProjectScope({ host, providers }) {
     }
     inst.users.add(binding.agent)
     binding.assignments.set(provider.id, assignment)
+    host.attachCapabilities?.(binding.agent, provider, { serverName: inst.serverName, cwd: root, scope: 'project' })
   }
 
   function disposeRestriction(binding) {
@@ -253,6 +234,7 @@ export function createProjectScope({ host, providers }) {
       if (assignment !== undefined && assignment.instance === inst) {
         binding.assignments.delete(inst.providerId)
         disposeSkillDisposers(assignment)
+        host.detachCapabilities?.(binding.agent, inst.providerId)
       }
     }
     inst.users.clear()
@@ -326,6 +308,10 @@ export function createProjectScope({ host, providers }) {
         if (own.has(inst.serverName)) continue
         const prefix = `mcp__${inst.serverName}__`
         deny.push(...tools.filter(name => name.startsWith(prefix)))
+      }
+      for (const assignment of binding.assignments.values()) {
+        const provider = providers.find(candidate => candidate.id === assignment.providerId)
+        for (const raw of provider?.tools?.deny ?? []) deny.push(`mcp__${assignment.instance.serverName}__${raw}`)
       }
       deny = [...new Set(deny)].sort()
       const deniedKey = deny.join('\n')
