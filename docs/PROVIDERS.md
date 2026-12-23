@@ -36,6 +36,7 @@ providers/
 | `skillNote` | 否 | 注册每个技能时前置到正文的说明；支持 `{{server}}` 占位符（替换为本次实际 serverName 中的值） |
 | `toolPipeline` | 否 | 内置 DSH 工具管线适配器的 id；目前有 `"context-mode"` |
 | `tools` | 否 | `{ "deny": ["ctx_upgrade", "ctx_doctor"] }`：实例启动后要隐藏的 MCP 原始工具名；插件会加 `mcp__<实际 serverName>__` 前缀，在 `project` / `session` 作用域对每个 Agent 应用 |
+| `bootstrap` | 否 | 自动初始化定义 id；内置 `"codegraph"`、`"serena"`、`"sidegraph"`。开启后首次使用时在后台初始化（建索引 / 生成配置 / 构建图谱 / 追加 `.gitignore`），缺系统级工具时通过 DSH 原生提问展示安装命令、由用户选择让 Agent 安装或自行安装；门控定义（CodeGraph、Sidegraph）等初始化 `ready` 后才启动 MCP。详见 [AUTO_INIT.md](AUTO_INIT.md) |
 
 ### 内置加载策略
 
