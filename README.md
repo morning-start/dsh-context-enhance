@@ -134,7 +134,13 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
       serena: true
       sidegraph: true
       context-mode: true
+    readDenyBytes: 16384
+    replaceTriggerBytes: 4096
+    idleTtlMinutes: 5
 ```
+
+后三项可省略（取默认值），一般由设置页「高级设置」保存：`readDenyBytes` / `replaceTriggerBytes`
+（1024–1048576 / 256–1048576 字节）与 `idleTtlMinutes`（1–1440 分钟，作用于全局与项目级空闲回收）。
 
 ## Context Mode 集成范围
 
@@ -142,19 +148,39 @@ Context Mode 原生插件由 hooks + MCP server + 管理技能组成。本插件
 与工具调用有关的部分：
 
 - **启动**：`scope: "session"`，每个 live 会话在该 Provider 启用后的首次模型回合启动
-  `npx --yes context-mode@2.2.24 server --agent gemini`，`cwd` 为该会话的工作目录。
-  上游没有 DSH 适配器，`--agent gemini` 只是让它按 spawn cwd 解析项目并启用进程内 session id；
-  因此隐藏了会按 Gemini 配置工作的 `ctx_doctor` / `ctx_upgrade`。
+  `npx --yes context-mode@2.2.24 server --agent claude-code`，`cwd` 为该会话的工作目录。
+  上游没有 DSH 适配器，这里借用它的 Claude Code 适配：MCP 实例的 env 里写入
+  `CLAUDE_PROJECT_DIR`（会话工作目录）与 `CLAUDE_CODE_SESSION_ID`（DSH 会话 id），
+  让 MCP 工具与 hook 进程落到同一个项目数据库和同一批 journal 行。仍隐藏会改宿主配置的
+  `ctx_doctor` / `ctx_upgrade`。
+- **SessionStart 等价**：会话首次进入模型步骤时，通过上游 hook 协议取回
+  `SessionStart(startup)` 的提示（「本会话可能有历史，可调用 `ctx_resume`」），作为一条
+  user 消息注入该步骤；工具名前缀改写为实际的 `mcp__<实例名>__ctx_resume`。只注入一次。
+- **UserPromptSubmit 等价**：`agent/inbox/claimed` 收到 `source.kind === "user"` 的真实用户
+  提示时，异步调用 `context-mode hook --agent claude-code` 写入 journal（不阻塞当前回合）；
+  注入的运行时上下文、技能等非用户消息不会记入。
+- **压缩后恢复**：监听 `session/event` 的 `compaction/end` 标记会话；下一次进入模型步骤
+  （`agent/pre-step` 返回 `enter`）时，调用上游 `SessionStart(source: "compact")` 生成状态块
+  （≤2 KiB，含最近提示、索引来源、检索词）并追加到该步骤的消息批次；hook 无输出时回退到
+  该会话实例的 `ctx_resume`。被拒绝的步骤不会收到注入。
 - **自动大文件读取拦截**：`tools/pre-execute` 对 `read` 的整文件读取（未提供 `offset` /
-  `limit`）在文件超过 16 KiB 时返回 deny，reason 里给出可直接复制的 `ctx_execute` 调用示例，
-  同时说明可以用分页读取。显式分页的 `read` 放行。
-- **自动大结果外置**：`tools/post-execute` 对成功的纯文本结果（非 `read` / `read_image`，非
-  Context Mode 自己的工具）在超过 4 KiB 时，通过该会话实例的 `ctx_index` 写入索引，并把
-  模型可见内容替换为「已索引 + 用 `ctx_search` 查询」的短指针。`tools/result` 仅用于适配器
-  统计；`ctx_*` 工具的显式调用仍全部保留。
-- **不做**：不安装上游的 `SessionStart` / `UserPromptSubmit` / `PreCompact` hooks 文件，不
-  实现自动的会话续接 / 压缩快照恢复；`ctx_resume` 只返回 Context Mode 自己在本会话记录到的
-  内容。Hub 自动拦截的调用也不会出现在上游 `ctx_stats` 的 hook 节省统计里。
+  `limit`）在文件超过阈值（默认 16 KiB）时返回 deny，reason 里给出可直接复制的
+  `ctx_execute` 调用示例，同时说明可以用分页读取。显式分页的 `read` 放行。
+- **自动大结果外置**：`tools/post-execute` 对超过阈值（默认 4 KiB）的文本结果（非 `read` /
+  `read_image`，非 Context Mode 自己的工具）调用该会话实例的 `ctx_index` 写入索引，并把
+  文本块替换为「已索引 + 用 `ctx_search` 查询」的短指针：
+  - **失败结果**（`isError: true`）同样索引，来源标签带 `:error` 后缀，指针里保留前 300 字符
+    预览，模型仍能立即看到失败原因；
+  - **混合内容**（文本 + 图片等）只替换文本块，非文本块原样保留在原位置；
+  - 没有文本块的结果不处理。`ctx_*` 工具的显式调用仍全部保留。
+- **统计**：适配器累计 `intercepted` / `indexed` / `indexedBytes` / `savedBytes` /
+  `prompts` / `compactions` / `resumed`，Hub 汇总在线会话与已释放会话，随
+  `state.providers[].stats` 返回；设置页卡片显示「已节省约 X · 拦截 N 次 · 索引 M 次」。
+- **可调阈值与回收时间**：Config 的 `readDenyBytes`、`replaceTriggerBytes`、`idleTtlMinutes`
+  均为 volatile 数值（默认 16384 / 4096 / 5），设置页「高级设置」经 `POST /limits` 保存后立即生效。
+- **不做**：不写入任何宿主的 hooks 配置文件；只在 Hub 内通过上游 hook CLI 驱动上述事件。
+  Hub 自动拦截的调用不会出现在上游 `ctx_stats` 的 hook 节省统计里（以本插件卡片统计为准）。
+  溢出触发的压缩恢复发生在同一步重试内，此时状态块会在下一个 `agent/pre-step` 注入。
 - **安全**：`ctx_execute` / `ctx_batch` 以当前用户身份在本机运行代码，不受 DSH 文件沙箱限制；
   卡片上有「执行本机代码」风险徽标。首次使用会下载固定版本 npm 包；需要 Node ≥ 24.15.0。
 
@@ -277,11 +303,14 @@ test/                          node --test 单元测试
   的 SessionStart 记忆地图、Stop 捕获提醒、文件读前注入等不在本插件里；Sidegraph 的 27 个
   MCP 工具与 14 个技能仍可用，模型需要按技能文本显式调用。`sidegraph-setup` 中依赖宿主
   hooks 的步骤请按运行说明忽略。
-- **Context Mode 只映射部分 hooks**：只通过 DSH 的 `tools/pre-execute` /
-  `tools/post-execute` / `tools/result` 映射大文件读取与大结果替换；上游的 SessionStart、
-  UserPromptSubmit、PreCompact 日志/快照/自动 `ctx_resume` 不在本插件里，`ctx_stats` 也不会
-  统计 Hub 拦截为 hook 节省。MCP `instructions` 仍按 DSH mcp-client 的通用行为作为全局 prompt
-  section 注入，所有会话都会看到 Context Mode 的使用说明（即使该会话还没有自己的实例）。
+- **Context Mode 的 hooks 由 Hub 驱动，而非宿主 hook 文件**：`SessionStart`（首次进入步骤的
+  提示）、`UserPromptSubmit`（提示写入 journal）与压缩后的状态块注入由 Hub 通过
+  `context-mode hook --agent claude-code` 调用完成；没有单独的 `PreCompact` 钩子（上游
+  Claude Code 适配也没有该事件），状态块在 `compaction/end` 之后的下一个进入步骤计算并注入。
+  溢出触发的压缩重试发生在同一步内、不会重跑 `agent/pre-step`，因此那种情况下的状态块要等到
+  下一步；每次 hook 调用约 1–2 秒（npx 解析 + 进程启动），提示写入是异步的、不阻塞回合。
+  Hub 拦截不计入上游 `ctx_stats`。MCP `instructions` 仍按 DSH mcp-client 的通用行为作为全局
+  prompt section 注入，所有会话都会看到 Context Mode 的使用说明（即使该会话还没有自己的实例）。
 - **上游版本是固定的**：`sidegraph==0.41.0`、`serena-agent==2.1.0`、CodeGraph 1.6.7、
   `context-mode==2.2.24`（测试版本）。升级上游前先在沙盒里改版本实测；技能文本与 MCP 工具
   可能随上游变化。
@@ -373,6 +402,27 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
   （单元测试用缩短的 TTL 验证了同样路径）、真实桌面 profile 里对已有 CodeGraph 独立行的复用
   （只有单元测试）、Context Mode 的自动 pre/post 工具管线在真实模型回合中的触发与
   `ctx_index` / `ctx_search` 实际往返（目前只有单元测试覆盖）、npm 发布后的安装。
+
+### Context Mode 第二阶段（会话生命周期 / 统计 / 可调阈值）
+
+- **单元测试 28/28**：新增用例覆盖失败结果与混合内容替换（保留非文本块、`:error` 来源标签、
+  300 字符预览）、`state.providers[].stats` 聚合与释放会话后的保留、`setLimits` 校验/持久化/
+  立即生效、提示 journal 只记录真实用户消息、SessionStart 提示仅注入一次、`compaction/end`
+  后状态块注入、被拒绝步骤不注入、hook 空输出时回退 `ctx_resume`。
+- **真实上游包集成探针**（直接调用发布代码，非模拟）：
+  - `runContextModeHook` 经 `npx --yes context-mode@2.2.24 hook --agent claude-code` 运行：
+    `SessionStart(startup)` 返回提示并把工具前缀改写为 `mcp__<实例名>__ctx_resume`；
+    `UserPromptSubmit` 写入 journal；`SessionStart(source: "compact")` 返回含该提示的
+    `<context_mode_state>` 状态块。
+  - 用与 Hub 相同的 env（`CLAUDE_PROJECT_DIR`、`CLAUDE_CODE_SESSION_ID`）启动真实 MCP server
+    （`server --agent claude-code`），`ctx_resume` 返回同一 session 的状态块——证明 MCP 工具与
+    hook 进程共享同一个 journal。
+- **沙盒 enhance**：重启后设置页状态接口返回新的 `limits` 与 `stats` 字段（`context-mode`
+  仍启用、`waiting`），说明宿主已加载新代码；`npx` 解析与 token 访问正常。
+- **尚未验证**：真实模型回合中 `agent/inbox/claimed` → journal、`agent/pre-step` 注入是否被
+  驱动接受、真实压缩（含溢出重试）后的状态块注入，以及设置页统计行与「高级设置」的视觉/交互
+  （本环境没有可驱动的浏览器）；真实会话里 `ctx_execute` 触发的大结果替换与 `ctx_search` 往返。
+  这些路径目前由单元测试、类型签名核对和上游包集成探针覆盖。
 
 ## 许可
 

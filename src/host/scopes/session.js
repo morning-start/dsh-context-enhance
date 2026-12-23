@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto'
 import { buildSkillRegistration } from '../skills.js'
 import {
-  canonicalDir, loc, MAX_INSTANCE_NAME, messageOf, readSessionCwd, summarizeStatus,
+  canonicalDir, loc, MAX_INSTANCE_NAME, messageOf, readSessionCwd, readSessionId, summarizeStatus,
 } from './shared.js'
 
 export const sessionScopeId = 'session'
@@ -106,7 +106,14 @@ export function createSessionScope({ host, providers }) {
     }
     map.set(agent, inst)
     try {
-      inst.mcpDisposer = ctx.mcpManager.register(inst.serverName, host.buildEntry(provider, { cwd: root }))
+      // A session id the provider can share with its hook processes: the
+      // upstream hook protocol reads it from the host's session env var, so
+      // both the MCP server and every hook call address the same journal rows.
+      const sessionId = readSessionId(agent)
+      const env = sessionId === undefined
+        ? undefined
+        : { CLAUDE_PROJECT_DIR: root, CLAUDE_CODE_SESSION_ID: sessionId }
+      inst.mcpDisposer = ctx.mcpManager.register(inst.serverName, host.buildEntry(provider, { cwd: root, env }))
     } catch (error) {
       inst.error = `MCP 注册失败：${messageOf(error)}`
     }

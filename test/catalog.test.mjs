@@ -47,7 +47,7 @@ test('shipped catalog loads CodeGraph, Serena, Sidegraph, and Context Mode with 
   assert.deepEqual(contextMode.tools.deny, ['ctx_upgrade', 'ctx_doctor'])
   assert.equal(contextMode.mcp.command, 'npx')
   assert.ok(contextMode.mcp.args.includes('context-mode@2.2.24'))
-  assert.ok(contextMode.mcp.args.includes('gemini'))
+  assert.ok(contextMode.mcp.args.includes('claude-code'), 'the hook protocol and the MCP server share the claude-code adapter')
   assert.deepEqual(contextMode.skills.map(skill => skill.name), ['context-mode-usage'])
 })
 

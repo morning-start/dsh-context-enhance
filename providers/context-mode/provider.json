@@ -13,8 +13,8 @@
     "host-exec"
   ],
   "requirements": {
-    "en": "Requires Node 24.15.0 or newer and npm/npx; the pinned context-mode@2.2.24 package is fetched on first use. Its ctx_execute/ctx_batch tools run code on this machine as your user (outside DSH's file sandbox). No automatic session resume/compaction hook is installed; use the ctx_* tools or the automatic read/result interception provided by the hub.",
-    "zh": "需要 Node 24.15.0 或更新版本以及 npm/npx；首次使用会拉取固定版本 context-mode@2.2.24。它的 ctx_execute / ctx_batch 会以当前用户身份在本机运行代码（不受 DSH 文件沙箱限制）。本集成不安装自动会话续接 / 压缩钩子，只提供 ctx_* 工具与 Hub 自动的大文件读取、大结果拦截。"
+    "en": "Requires Node 24.15.0 or newer and npm/npx; the pinned context-mode@2.2.24 package is fetched on first use. Its ctx_execute/ctx_batch tools run code on this machine as your user (outside DSH's file sandbox). The hub journals user prompts, injects the SessionStart notice and the post-compaction state block, and intercepts large reads/results; no host hook files are written.",
+    "zh": "需要 Node 24.15.0 或更新版本以及 npm/npx；首次使用会拉取固定版本 context-mode@2.2.24。它的 ctx_execute / ctx_batch 会以当前用户身份在本机运行代码（不受 DSH 文件沙箱限制）。Hub 会把用户提示记入 journal、在会话开始时提示 ctx_resume、压缩后注入状态块，并自动拦截大文件读取与大结果；不写入宿主 hooks 文件。"
   },
   "mcp": {
     "transport": "stdio",
@@ -24,7 +24,7 @@
       "context-mode@2.2.24",
       "server",
       "--agent",
-      "gemini"
+      "claude-code"
     ],
     "startupTimeoutMs": 300000,
     "toolLoading": "eager"

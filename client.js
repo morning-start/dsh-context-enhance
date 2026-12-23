@@ -46,6 +46,18 @@ window.__ModuleLoader__.load({
       'empty.title': 'No providers in the catalog',
       'empty.body': 'Add a folder under providers/ in the plugin to add another project.',
       'settings.unavailable': 'This host has no writable settings service; switches cannot be saved here.',
+      'stats.saved': 'Saved about {saved}',
+      'stats.intercepted': '{count} intercepted',
+      'stats.indexed': '{count} indexed',
+      'stats.resumed': '{count} resumed after compaction',
+      'limits.title': 'Advanced limits',
+      'limits.desc': 'Thresholds for the tool pipeline and idle reclamation on this host. Saved values apply from the next tool call or idle period.',
+      'limits.readDeny': 'Whole-file read limit (bytes)',
+      'limits.replaceTrigger': 'Index large results over (bytes)',
+      'limits.idleTtl': 'Idle reclaim time (minutes)',
+      'limits.save': 'Save limits',
+      'limits.saved': 'Limits saved',
+      'limits.invalid': 'Enter a whole number inside the allowed range.',
       'footer.version': 'Context enhance {version}',
       'a11y.page': 'Context enhance providers',
     }
@@ -81,6 +93,18 @@ window.__ModuleLoader__.load({
       'empty.title': '目录里还没有 Provider',
       'empty.body': '在插件的 providers/ 下添加一个文件夹即可接入更多项目。',
       'settings.unavailable': '当前宿主没有可写的设置服务，开关无法保存。',
+      'stats.saved': '已节省约 {saved}',
+      'stats.intercepted': '拦截 {count} 次',
+      'stats.indexed': '索引 {count} 次',
+      'stats.resumed': '压缩后恢复 {count} 次',
+      'limits.title': '高级设置',
+      'limits.desc': '本机工具管线的拦截阈值与空闲回收时间。保存后从下一次工具调用或下一个空闲周期开始生效。',
+      'limits.readDeny': '整文件读取拦截阈值（字节）',
+      'limits.replaceTrigger': '大结果索引阈值（字节）',
+      'limits.idleTtl': '空闲回收时间（分钟）',
+      'limits.save': '保存设置',
+      'limits.saved': '设置已保存',
+      'limits.invalid': '请输入允许范围内的整数。',
       'footer.version': '上下文增强 {version}',
       'a11y.page': '上下文增强 Provider 列表',
     }
@@ -171,6 +195,28 @@ window.__ModuleLoader__.load({
 .ce-status-bad .ce-status-text { color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); }
 .ce-status-text { min-width: 0; overflow-wrap: anywhere; }
 .ce-card-detail { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.ce-card-stats { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.ce-limits { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: .5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border)); border-radius: var(--dsw-radius-xl, 12px); }
+.ce-limits-title { margin: 0; font-size: 13px; font-weight: 600; line-height: 20px; }
+.ce-limits-desc { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.ce-limits-grid { display: flex; flex-wrap: wrap; gap: 12px; }
+.ce-limit-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 180px; min-width: 160px; }
+.ce-limit-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+.ce-limit-input {
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 8px;
+  border: .5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border));
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, transparent);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ce-limit-input:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
+.ce-limits-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ce-limits-saved { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
 .ce-warnings { margin: 0; padding-left: 18px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
 .ce-actions { display: flex; gap: 8px; margin-top: 2px; }
 .ce-button {
@@ -309,6 +355,15 @@ window.__ModuleLoader__.load({
         ))
       }
 
+      /** Compact binary-size text for the savings line. */
+      function formatBytes(value) {
+        const n = Number(value)
+        if (!Number.isFinite(n) || n <= 0) return '0 B'
+        if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB'
+        if (n >= 1024) return (n / 1024).toFixed(1) + ' KB'
+        return Math.round(n) + ' B'
+      }
+
       function describeError(error) {
         const code = error && error.code
         if (code === 'UNAUTHORIZED') return t('error.unauthorized')
@@ -327,6 +382,9 @@ window.__ModuleLoader__.load({
         const [loadError, setLoadError] = React.useState(null)
         const [actionError, setActionError] = React.useState(null)
         const [busyId, setBusyId] = React.useState(null)
+        const [limitsDraft, setLimitsDraft] = React.useState(null)
+        const [limitsBusy, setLimitsBusy] = React.useState(false)
+        const [limitsSaved, setLimitsSaved] = React.useState(false)
         const requestSeq = React.useRef(0)
         const apiBase = React.useRef(routeBase() + '/api/context-enhance')
 
@@ -416,6 +474,42 @@ window.__ModuleLoader__.load({
           } finally {
             setBusyId(null)
           }
+        }
+
+        async function saveLimits() {
+          if (limitsBusy || state === null || !state.limits) return
+          const draft = limitsDraft ?? state.limits
+          const payload = {}
+          for (const key of ['readDenyBytes', 'replaceTriggerBytes', 'idleTtlMinutes']) {
+            const value = Number(draft[key])
+            if (!Number.isInteger(value)) {
+              setActionError(t('limits.invalid'))
+              return
+            }
+            payload[key] = value
+          }
+          setLimitsBusy(true)
+          setActionError(null)
+          try {
+            const next = await request('/limits', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(payload),
+            })
+            commit(next)
+            setLimitsDraft(null)
+            setLimitsSaved(true)
+          } catch (error) {
+            setActionError(describeError(error))
+          } finally {
+            setLimitsBusy(false)
+          }
+        }
+
+        function editLimit(key, value) {
+          if (state === null || !state.limits) return
+          setLimitsSaved(false)
+          setLimitsDraft({ ...(limitsDraft ?? state.limits), [key]: value })
         }
 
         function statusOf(provider) {
@@ -538,6 +632,14 @@ window.__ModuleLoader__.load({
           if (provider.enabled && presentation.showSkillsLoaded === true) {
             body.push(h('p', { key: 'skillsState', className: 'ce-card-detail' }, t('skills.loaded', { count: provider.skills.length })))
           }
+          const stats = provider.stats && typeof provider.stats === 'object' ? provider.stats : null
+          if (provider.enabled && stats && (stats.intercepted > 0 || stats.indexed > 0 || stats.resumed > 0 || stats.prompts > 0)) {
+            const parts = [t('stats.saved', { saved: formatBytes(stats.savedBytes) })]
+            if (stats.intercepted > 0) parts.push(t('stats.intercepted', { count: stats.intercepted }))
+            if (stats.indexed > 0) parts.push(t('stats.indexed', { count: stats.indexed }))
+            if (stats.resumed > 0) parts.push(t('stats.resumed', { count: stats.resumed }))
+            body.push(h('p', { key: 'stats', className: 'ce-card-stats' }, parts.join(' · ')))
+          }
           if (provider.warnings && provider.warnings.length > 0) {
             body.push(h('ul', { key: 'warnings', className: 'ce-warnings' }, provider.warnings.map((warning, index) => h('li', { key: index }, warning))))
           }
@@ -606,6 +708,47 @@ window.__ModuleLoader__.load({
           }
           if (state.settingsWritable === false) {
             children.push(h('p', { key: 'unwritable', className: 'ce-banner ce-banner-error' }, t('settings.unavailable')))
+          }
+          if (state.limits && typeof state.limits === 'object') {
+            const draft = limitsDraft ?? state.limits
+            const fields = [
+              ['readDenyBytes', t('limits.readDeny'), 1024, 1048576],
+              ['replaceTriggerBytes', t('limits.replaceTrigger'), 256, 1048576],
+              ['idleTtlMinutes', t('limits.idleTtl'), 1, 1440],
+            ]
+            children.push(h('section', { key: 'limits', className: 'ce-limits', 'aria-labelledby': 'ce-limits-title' }, [
+              h('h3', { key: 'title', id: 'ce-limits-title', className: 'ce-limits-title' }, t('limits.title')),
+              h('p', { key: 'desc', className: 'ce-limits-desc' }, t('limits.desc')),
+              h('div', { key: 'grid', className: 'ce-limits-grid' }, fields.map(([key, label, min, max]) => h('label', {
+                key,
+                className: 'ce-limit-field',
+                htmlFor: 'ce-limit-' + key,
+              }, [
+                h('span', { key: 'label', className: 'ce-limit-label' }, label),
+                h('input', {
+                  key: 'input',
+                  id: 'ce-limit-' + key,
+                  className: 'ce-limit-input',
+                  type: 'number',
+                  min,
+                  max,
+                  step: 1,
+                  value: draft[key] === undefined ? '' : String(draft[key]),
+                  disabled: limitsBusy,
+                  onChange: event => { editLimit(key, event.target.value) },
+                }),
+              ]))),
+              h('div', { key: 'actions', className: 'ce-limits-actions' }, [
+                h('button', {
+                  key: 'save',
+                  type: 'button',
+                  className: 'ce-button',
+                  disabled: limitsBusy || state.settingsWritable === false,
+                  onClick: () => { void saveLimits() },
+                }, limitsBusy ? t('action.saving') : t('limits.save')),
+                limitsSaved ? h('span', { key: 'saved', className: 'ce-limits-saved', role: 'status' }, t('limits.saved')) : null,
+              ]),
+            ]))
           }
           children.push(h('p', { key: 'note', className: 'ce-footnote' }, t('page.note')))
           children.push(h('div', { key: 'footer', className: 'ce-footer' }, [

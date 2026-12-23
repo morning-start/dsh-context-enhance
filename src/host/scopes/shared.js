@@ -47,6 +47,18 @@ export function readSessionCwd(ctx, agent) {
   return undefined
 }
 
+/** Stable DSH session id for an agent (falls back to the live agent id). */
+export function readSessionId(agent) {
+  try {
+    const id = agent?.session?.id
+    if (typeof id === 'string' && id !== '') return id
+  } catch { /* ignore */ }
+  try {
+    if (agent?.id !== undefined && agent?.id !== null) return String(agent.id)
+  } catch { /* ignore */ }
+  return undefined
+}
+
 /** A UI string available in both locales. */
 export function loc(en, zh) {
   return { en, zh }
@@ -57,6 +69,9 @@ export function buildMcpEntry(provider, overrides = {}) {
   const entry = {}
   for (const key of MCP_ENTRY_KEYS) {
     if (provider.mcp[key] !== undefined) entry[key] = structuredClone(provider.mcp[key])
+  }
+  if (overrides.env !== undefined) {
+    entry.env = { ...(entry.env ?? {}), ...structuredClone(overrides.env) }
   }
   if (Object.prototype.hasOwnProperty.call(overrides, 'cwd')) {
     if (overrides.cwd === undefined || overrides.cwd === null) delete entry.cwd

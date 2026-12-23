@@ -28,7 +28,7 @@ export const globalPresentation = {
 }
 
 export function createGlobalScope({ host, providers }) {
-  const { ctx, idleTtlMs } = host
+  const { ctx } = host
 
   /** provider id -> registration record. */
   const records = new Map()
@@ -125,7 +125,7 @@ export function createGlobalScope({ host, providers }) {
     rec.idleTimer = setTimeout(() => {
       rec.idleTimer = null
       if (rec.users.size === 0 && !disposed && rec.mcpDisposer !== undefined) void stopInstance(rec)
-    }, idleTtlMs)
+    }, host.idleTtlMs)
     if (typeof rec.idleTimer.unref === 'function') rec.idleTimer.unref()
   }
 

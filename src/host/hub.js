@@ -18,12 +18,32 @@
  */
 import { HubError } from './errors.js'
 import { defaultScopeDefinitions, resolveScope } from './scopes/index.js'
-import { DEFAULT_IDLE_TTL_MS, buildMcpEntry, messageOf } from './scopes/shared.js'
+import { DEFAULT_IDLE_TTL_MS, buildMcpEntry, messageOf, readSessionId } from './scopes/shared.js'
 import { categoryView, riskView } from './taxonomy.js'
 import { getToolPipeline } from './pipelines/index.js'
+import { runContextModeHook } from './pipelines/context-mode-hooks.js'
+import { randomUUID } from 'node:crypto'
 
 export const ROW_ID = 'dsh-context-enhance'
 export { HubError }
+
+/** Tunable limits: bounds, defaults and labels shared by Config, state and the HTTP API. */
+export const LIMIT_SPECS = {
+  readDenyBytes: { min: 1024, max: 1048576, default: 16 * 1024 },
+  replaceTriggerBytes: { min: 256, max: 1048576, default: 4 * 1024 },
+  idleTtlMinutes: { min: 1, max: 1440, default: 5 },
+}
+
+function limitValue(config, key) {
+  const spec = LIMIT_SPECS[key]
+  const raw = readRef(config[key])
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= spec.min && raw <= spec.max ? raw : spec.default
+}
+
+/** Message injected into the next model step (user role, own source kind). */
+function injectedMessage(text, providerId) {
+  return { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'context-enhance', provider: providerId } }
+}
 
 /** Volatile references expose get(); plain values (tests, older hosts) pass through. */
 function readRef(value) {
@@ -49,9 +69,10 @@ export function createHub({
   providers,
   problems = [],
   version = '0.0.0',
-  idleTtlMs = DEFAULT_IDLE_TTL_MS,
+  idleTtlMs,
   createScope,
   scopeDefinitions = defaultScopeDefinitions,
+  runHook,
 }) {
   /** Live agents and the scoped context created for them. */
   const agents = new Map()
@@ -68,6 +89,12 @@ export function createHub({
 
   const enabledOf = id => readRef(config.enabled)?.[id] === true
   const providerOf = id => providers.find(provider => provider.id === id)
+  const limitsOf = () => ({
+    readDenyBytes: limitValue(config, 'readDenyBytes'),
+    replaceTriggerBytes: limitValue(config, 'replaceTriggerBytes'),
+    idleTtlMinutes: limitValue(config, 'idleTtlMinutes'),
+  })
+  const effectiveIdleTtlMs = () => (typeof idleTtlMs === 'number' ? idleTtlMs : limitsOf().idleTtlMinutes * 60_000)
 
   /** Names of the tools currently visible from the global (unscoped) tool registry. */
   function toolNames() {
@@ -111,9 +138,41 @@ export function createHub({
 
   /** agent -> Map(providerId -> attachment). */
   const pipelineAttachments = new Map()
+  /** providerId -> counters folded from attachments that have been detached. */
+  const pipelineTotals = new Map()
   /** Internal MCP calls made by an adapter; never intercepted by the pipeline. */
   const internalCallIds = new Set()
   let internalCallSeq = 0
+
+  const STAT_KEYS = ['intercepted', 'indexed', 'indexedBytes', 'savedBytes', 'errors', 'prompts', 'compactions', 'resumed']
+
+  function foldStats(providerId, state) {
+    if (state === undefined || state === null) return
+    let total = pipelineTotals.get(providerId)
+    if (total === undefined) { total = {}; pipelineTotals.set(providerId, total) }
+    for (const key of STAT_KEYS) {
+      const value = state[key]
+      if (typeof value === 'number' && Number.isFinite(value)) total[key] = (total[key] ?? 0) + value
+    }
+  }
+
+  /** Aggregated counters for a provider: live attachments plus folded ones. */
+  function pipelineStats(providerId) {
+    const provider = providerOf(providerId)
+    if (provider === undefined || typeof provider.toolPipeline !== 'string') return null
+    const total = { ...(pipelineTotals.get(providerId) ?? {}) }
+    for (const key of STAT_KEYS) if (total[key] === undefined) total[key] = 0
+    for (const map of pipelineAttachments.values()) {
+      const attachment = map.get(providerId)
+      const state = attachment?.state
+      if (state === undefined) continue
+      for (const key of STAT_KEYS) {
+        const value = state[key]
+        if (typeof value === 'number' && Number.isFinite(value)) total[key] += value
+      }
+    }
+    return total
+  }
 
   function attachCapabilities(agent, provider, info) {
     if (typeof provider.toolPipeline !== 'string') return
@@ -127,6 +186,7 @@ export function createHub({
     const signature = `${info.serverName}\0${info.cwd ?? ''}\0${info.scope ?? ''}\0${provider.toolPipeline}`
     const existing = map.get(provider.id)
     if (existing !== undefined && existing.signature === signature) return
+    if (existing !== undefined) foldStats(provider.id, existing.state)
     map.set(provider.id, {
       provider,
       adapter,
@@ -139,11 +199,16 @@ export function createHub({
   function detachCapabilities(agent, providerId) {
     const map = pipelineAttachments.get(agent)
     if (map === undefined) return
+    foldStats(providerId, map.get(providerId)?.state)
     map.delete(providerId)
     if (map.size === 0) pipelineAttachments.delete(agent)
   }
 
   function detachAllCapabilities(agent) {
+    const map = pipelineAttachments.get(agent)
+    if (map !== undefined) {
+      for (const [providerId, attachment] of map) foldStats(providerId, attachment.state)
+    }
     pipelineAttachments.delete(agent)
   }
 
@@ -151,6 +216,69 @@ export function createHub({
     const map = pipelineAttachments.get(agent)
     if (map === undefined) return []
     return [...map.values()].sort((a, b) => (a.adapter.priority ?? 100) - (b.adapter.priority ?? 100))
+  }
+
+  /** A hook runner bound to one attachment's cwd / session / MCP instance name. */
+  function hookRunnerFor(agent, attachment, signal) {
+    const cwd = attachment.instance.cwd
+    const sessionId = readSessionId(agent)
+    const serverName = attachment.instance.serverName
+    const run = typeof runHook === 'function' ? runHook : runContextModeHook
+    return (event, fields) => run({ event, fields, cwd, sessionId, serverName, signal })
+  }
+
+  function dispatchUserPrompt(agent, message) {
+    if (closed || agent === undefined || agent === null || message === undefined || message === null) return
+    for (const attachment of attachmentsFor(agent)) {
+      const { adapter, provider, state } = attachment
+      if (typeof adapter.onUserPrompt !== 'function') continue
+      try {
+        adapter.onUserPrompt({ state, message, runHook: hookRunnerFor(agent, attachment, undefined) })
+      } catch (error) {
+        if (state !== undefined) state.errors += 1
+        warn(`[context-enhance] ${provider.id} prompt journal failed: ${messageOf(error)}`)
+      }
+    }
+  }
+
+  function dispatchCompaction(session) {
+    if (closed || session === undefined || session === null) return
+    for (const agent of agents.keys()) {
+      if (agent?.session !== session) continue
+      for (const attachment of attachmentsFor(agent)) {
+        const { adapter, provider, state } = attachment
+        if (typeof adapter.onCompaction !== 'function') continue
+        try { adapter.onCompaction({ state, agent }) } catch (error) {
+          warn(`[context-enhance] ${provider.id} compaction hook failed: ${messageOf(error)}`)
+        }
+      }
+    }
+  }
+
+  /** Ask adapters for messages to add to an entering step (SessionStart / post-compaction). */
+  async function preStepInjections(agent, decision, signal) {
+    const messages = [...decision.messages]
+    let changed = false
+    for (const attachment of attachmentsFor(agent)) {
+      const { adapter, provider, state } = attachment
+      if (typeof adapter.preStepMessages !== 'function') continue
+      try {
+        const texts = await adapter.preStepMessages({
+          state,
+          runHook: hookRunnerFor(agent, attachment, signal),
+          callTool: (raw, args) => callProviderTool({ agent, signal }, attachment, raw, args),
+        })
+        for (const text of texts ?? []) {
+          if (typeof text !== 'string' || text === '') continue
+          messages.push(injectedMessage(text, provider.id))
+          changed = true
+        }
+      } catch (error) {
+        if (state !== undefined) state.errors += 1
+        warn(`[context-enhance] ${provider.id} pre-step adapter failed: ${messageOf(error)}`)
+      }
+    }
+    return changed ? { ...decision, messages } : decision
   }
 
   function unwrapCallResult(callResult) {
@@ -223,7 +351,7 @@ export function createHub({
       if (typeof adapter.preExecute !== 'function') continue
       try {
         const outcome = await adapter.preExecute({
-          exec, instance, provider, state,
+          exec, instance, provider, state, limits: limitsOf(),
           callTool: (name, args) => callProviderTool(exec, attachment, name, args),
         })
         if (outcome !== null && typeof outcome === 'object' && ['deny', 'ask', 'cancel'].includes(outcome.kind)) return outcome
@@ -244,7 +372,7 @@ export function createHub({
       if (typeof adapter.postExecute !== 'function') continue
       try {
         const overridden = await adapter.postExecute({
-          exec, result, decision, instance, provider, state,
+          exec, result, decision, instance, provider, state, limits: limitsOf(),
           callTool: (name, args) => callProviderTool(exec, attachment, name, args),
         })
         if (overridden !== null && typeof overridden === 'object' && overridden.kind === 'accept') decision = overridden
@@ -270,7 +398,7 @@ export function createHub({
 
   const host = {
     ctx,
-    idleTtlMs,
+    get idleTtlMs() { return effectiveIdleTtlMs() },
     enabledOf,
     warn,
     toolNames,
@@ -390,6 +518,7 @@ export function createHub({
       toolCount: null,
       message: null,
       warnings: [],
+      stats: pipelineStats(provider.id),
       // Badge + loading copy are owned by the scope strategy, so a new loading
       // mode (or a provider using it) gets its labels without Client edits.
       presentation: strategy.presentation ?? null,
@@ -412,6 +541,7 @@ export function createHub({
       version,
       defaultCwd,
       settingsWritable,
+      limits: limitsOf(),
       providers: providers.map(provider => ({
         ...providerBase(provider),
         ...strategyFor(provider).view(provider, { byName, tools }),
@@ -463,6 +593,31 @@ export function createHub({
     return state()
   }
 
+  /** Persist tuning limits (thresholds + idle TTL). All keys are optional. */
+  async function setLimits(patch) {
+    if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
+      throw new HubError('INVALID_LIMITS', 'limits 必须是对象', 400)
+    }
+    const next = {}
+    for (const [key, spec] of Object.entries(LIMIT_SPECS)) {
+      if (patch[key] === undefined) continue
+      const value = Number(patch[key])
+      if (!Number.isInteger(value) || value < spec.min || value > spec.max) {
+        throw new HubError('INVALID_LIMITS', `${key} 必须是 ${spec.min} 到 ${spec.max} 之间的整数`, 400)
+      }
+      next[key] = value
+    }
+    if (Object.keys(next).length === 0) throw new HubError('INVALID_LIMITS', '没有可保存的设置项', 400)
+    const settings = requireSettings()
+    try {
+      await settings.update(ROW_ID, next)
+    } catch (error) {
+      throw new HubError('WRITE_FAILED', `保存失败：${messageOf(error)}`, 500)
+    }
+    await reconcile()
+    return state()
+  }
+
   async function shutdown() {
     for (const strategy of strategies.values()) {
       try { await strategy.shutdown() } catch (error) { warn(`[context-enhance] ${strategy.scope} shutdown failed: ${messageOf(error)}`) }
@@ -485,8 +640,10 @@ export function createHub({
     ctx.on('agent/disposed', ({ agent }) => {
       try { handleAgentDisposed(agent) } catch (error) { warn(`[context-enhance] agent/disposed handler failed: ${messageOf(error)}`) }
     })
-    ctx.on('agent/inbox/claimed', ({ agent }) => {
+    ctx.on('agent/inbox/claimed', (payload) => {
+      const agent = payload?.agent
       try { activateAgent(agent) } catch (error) { warn(`[context-enhance] agent/inbox/claimed handler failed: ${messageOf(error)}`) }
+      try { dispatchUserPrompt(agent, payload?.message) } catch (error) { warn(`[context-enhance] prompt journal dispatch failed: ${messageOf(error)}`) }
     })
     ctx.on('agent/pre-step', async (payload, next) => {
       try {
@@ -494,7 +651,20 @@ export function createHub({
       } catch (error) {
         warn(`[context-enhance] pre-step binding failed: ${messageOf(error)}`)
       }
-      return next()
+      let decision = await next()
+      try {
+        if (!closed && payload?.agent && decision && decision.kind === 'enter') {
+          decision = await preStepInjections(payload.agent, decision, payload.signal)
+        }
+      } catch (error) {
+        warn(`[context-enhance] pre-step injection failed: ${messageOf(error)}`)
+      }
+      return decision
+    })
+    ctx.on('session/event', (session, event) => {
+      if (event?.type === 'compaction/end') {
+        try { dispatchCompaction(session) } catch (error) { warn(`[context-enhance] compaction dispatch failed: ${messageOf(error)}`) }
+      }
     })
     if (providers.some(provider => typeof provider.toolPipeline === 'string')) {
       ctx.on('tools/pre-execute', (exec, next) => handleToolsPreExecute(exec, next))
@@ -527,5 +697,5 @@ export function createHub({
     void reconcile()
   }
 
-  return { start, reconcile, state, setEnabled, retry }
+  return { start, reconcile, state, setEnabled, retry, setLimits }
 }

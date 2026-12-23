@@ -81,7 +81,7 @@ function projectServerName(provider, key) {
 }
 
 export function createProjectScope({ host, providers }) {
-  const { ctx, idleTtlMs } = host
+  const { ctx } = host
 
   /** provider id -> Map(pool key -> instance). */
   const instances = new Map()
@@ -124,7 +124,7 @@ export function createProjectScope({ host, providers }) {
     inst.idleTimer = setTimeout(() => {
       inst.idleTimer = null
       if (inst.users.size === 0 && !disposed) void disposeInstance(inst)
-    }, idleTtlMs)
+    }, host.idleTtlMs)
     if (typeof inst.idleTimer.unref === 'function') inst.idleTimer.unref()
   }
 

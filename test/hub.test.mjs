@@ -24,8 +24,10 @@ function createEnv({
   idleTtlMs = 40,
   providers: providerList = providers,
   scopeDefinitions,
+  runHook,
+  configValues = {},
 } = {}) {
-  const configState = { enabled: { ...initialEnabled } }
+  const configState = { enabled: { ...initialEnabled }, ...configValues }
   const servers = new Map(serverList.map(server => [
     server.name,
     { name: server.name, configured: server.configured ?? true, status: server.status ?? { state: 'connected', toolCount: 1 } },
@@ -136,14 +138,22 @@ function createEnv({
           configState.enabled[id] = value
           writes.push(['enabled', id, value])
         }
+        for (const [key, value] of Object.entries(patch)) {
+          if (key === 'enabled') continue
+          configState[key] = value
+          writes.push(['config', key, value])
+        }
         for (const listener of listeners.get('loader/volatile-update') ?? []) listener()
       },
     }
   }
 
   const config = { enabled: { get: () => configState.enabled } }
+  for (const key of ['readDenyBytes', 'replaceTriggerBytes', 'idleTtlMinutes']) {
+    Object.defineProperty(config, key, { enumerable: true, get: () => configState[key] })
+  }
   env.hub = createHub({
-    ctx, config, providers: providerList, version: '0.1.0', idleTtlMs, scopeDefinitions,
+    ctx, config, providers: providerList, version: '0.1.0', idleTtlMs, scopeDefinitions, runHook,
     createScope: (_context, agent) => ({
       ctx: { skills: agent.ctx.skills, tools: agent.ctx.tools },
       dispose: async () => {},
@@ -193,11 +203,11 @@ function createEnv({
     const [agent] = liveAgents.splice(index, 1)
     env.emit('agent/disposed', { agent })
   }
-  env.claim = agent => { env.emit('agent/inbox/claimed', { agent, turn: 1 }) }
-  env.preStep = async agent => {
-    for (const listener of listeners.get('agent/pre-step') ?? []) {
-      await listener({ agent }, async () => ({}))
-    }
+  env.claim = (agent, message) => { env.emit('agent/inbox/claimed', { agent, turn: 1, ...(message === undefined ? {} : { message }) }) }
+  env.preStep = async (agent, baseline = { kind: 'enter', messages: [] }) => {
+    const list = listeners.get('agent/pre-step') ?? []
+    const dispatch = async index => (index >= list.length ? baseline : list[index]({ agent }, () => dispatch(index + 1)))
+    return dispatch(0)
   }
   env.emitArgs = (event, ...args) => {
     for (const listener of listeners.get(event) ?? []) listener(...args)
@@ -705,7 +715,9 @@ test('context-mode uses a lazy session-scoped instance per agent, hides denied a
     const recA = env.registered.get(nameA)
     assert.match(nameA, /^context-mode-[0-9a-f]{12}$/)
     assert.ok(samePath(recA.entry.cwd, rootA))
-    assert.deepEqual(recA.entry.args, ['--yes', 'context-mode@2.2.24', 'server', '--agent', 'gemini'])
+    assert.deepEqual(recA.entry.args, ['--yes', 'context-mode@2.2.24', 'server', '--agent', 'claude-code'])
+    assert.ok(samePath(recA.entry.env.CLAUDE_PROJECT_DIR, rootA))
+    assert.equal(recA.entry.env.CLAUDE_CODE_SESSION_ID, 'a', 'the MCP server and hook calls share the DSH session id')
     assert.ok(a.artifacts.skills.has('context-mode-usage'))
     assert.match(a.artifacts.skills.get('context-mode-usage').content, new RegExp(`mcp__${nameA}__ctx_execute`))
 
@@ -880,4 +892,164 @@ test('a new scope strategy plugs into the hub with its own lifecycle and localiz
     await env.dispose()
   }
   assert.equal(shutdowns, 1, 'the hub shuts down every registered strategy')
+})
+
+test('context-mode indexes failed and mixed-content results, keeps non-text blocks, and exposes stats', async () => {
+  const root = makeProject()
+  const env = createEnv({ idleTtlMs: 1000 })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('context-mode', true)
+    const a = env.addAgent('a', root)
+    env.claim(a)
+    const name = [...env.registered.keys()][0]
+    env.connect(name, ['ctx_execute', 'ctx_index', 'ctx_search'])
+    await env.hub.reconcile()
+    const signal = new AbortController().signal
+
+    let view = env.hub.state().providers.find(provider => provider.id === 'context-mode')
+    assert.deepEqual(view.stats, {
+      intercepted: 0, indexed: 0, indexedBytes: 0, savedBytes: 0, errors: 0,
+      prompts: 0, compactions: 0, resumed: 0,
+    })
+
+    const errorText = 'E'.repeat(5000)
+    const failed = { isError: true, content: [{ type: 'text', text: errorText }] }
+    const replacedError = await env.postTool({ callId: 'e1', name: 'bash', arguments: {}, agent: a, signal }, failed)
+    assert.equal(replacedError.kind, 'accept')
+    assert.match(replacedError.content[0].text, /failed and its error output was 5000 bytes/)
+    assert.match(replacedError.content[0].text, /First 300 characters/)
+    assert.ok(replacedError.content[0].text.length < errorText.length)
+    assert.equal(env.indexed[0].source, 'context-enhance:bash:e1:error')
+    assert.equal(env.indexed[0].content, errorText)
+
+    const image = { type: 'image', data: 'AAAA', mimeType: 'image/png' }
+    const mixed = { isError: false, content: [{ type: 'text', text: 'M'.repeat(5000) }, image] }
+    const replacedMixed = await env.postTool({ callId: 'm1', name: 'webfetch', arguments: {}, agent: a, signal }, mixed)
+    assert.equal(replacedMixed.content.length, 2)
+    assert.match(replacedMixed.content[0].text, /output was 5000 bytes/)
+    assert.deepEqual(replacedMixed.content[1], image, 'non-text blocks survive untouched')
+    assert.equal(env.indexed[1].source, 'context-enhance:webfetch:m1')
+
+    view = env.hub.state().providers.find(provider => provider.id === 'context-mode')
+    assert.equal(view.stats.intercepted, 2)
+    assert.equal(view.stats.indexed, 2)
+    assert.equal(view.stats.indexedBytes, 10000)
+    assert.ok(view.stats.savedBytes > 0)
+
+    // Stats survive the session that produced them.
+    env.disposeAgent('a')
+    await env.waitUntil(() => env.registered.size === 0)
+    view = env.hub.state().providers.find(provider => provider.id === 'context-mode')
+    assert.equal(view.stats.indexed, 2)
+    assert.equal(view.stats.indexedBytes, 10000)
+
+    // A tiny result is untouched by default.
+    const b = env.addAgent('b', root)
+    env.claim(b)
+    const nameB = [...env.registered.keys()][0]
+    env.connect(nameB, ['ctx_execute', 'ctx_index', 'ctx_search'])
+    await env.hub.reconcile()
+    const small = { isError: false, content: [{ type: 'text', text: 'S'.repeat(300) }] }
+    const kept = await env.postTool({ callId: 's1', name: 'bash', arguments: {}, agent: b, signal }, small)
+    assert.deepEqual(kept.content, small.content)
+
+    // Limits are validated, persisted, and take effect on the next call.
+    await assert.rejects(() => env.hub.setLimits({ readDenyBytes: 10 }), error => error.code === 'INVALID_LIMITS' && error.status === 400)
+    await assert.rejects(() => env.hub.setLimits({}), error => error.code === 'INVALID_LIMITS')
+    const saved = await env.hub.setLimits({ readDenyBytes: 1024, replaceTriggerBytes: 256, idleTtlMinutes: 2 })
+    assert.deepEqual(saved.limits, { readDenyBytes: 1024, replaceTriggerBytes: 256, idleTtlMinutes: 2 })
+    assert.equal(env.configState.readDenyBytes, 1024)
+    assert.equal(env.configState.idleTtlMinutes, 2)
+    const file = join(root, 'two-k.txt')
+    writeFileSync(file, 't'.repeat(2048))
+    const denied = await env.preTool({ callId: 'r1', name: 'read', arguments: { file_path: file }, agent: b, signal })
+    assert.equal(denied.kind, 'deny', 'a file over the lowered threshold is now denied')
+    const replacedSmall = await env.postTool({ callId: 's2', name: 'bash', arguments: {}, agent: b, signal }, { isError: false, content: [{ type: 'text', text: 'T'.repeat(300) }] })
+    assert.match(replacedSmall.content[0].text, /output was 300 bytes/)
+    assert.equal(env.configState.idleTtlMinutes, 2)
+  } finally {
+    await env.dispose()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('context-mode journals user prompts, injects the SessionStart notice once, and resumes the journal after compaction', async () => {
+  const root = makeProject()
+  const hookCalls = []
+  let compactAnswer = 'compact-block'
+  const env = createEnv({
+    idleTtlMs: 1000,
+    runHook: async ({ event, fields, cwd, sessionId, serverName }) => {
+      hookCalls.push({ event, fields, cwd, sessionId, serverName })
+      if (event === 'UserPromptSubmit') return ''
+      if (event === 'SessionStart' && fields.source === 'startup') return `start-notice ${serverName}`
+      if (event === 'SessionStart' && fields.source === 'compact') return compactAnswer
+      return ''
+    },
+  })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('context-mode', true)
+    const a = env.addAgent('a', root)
+    const name = (env.claim(a), [...env.registered.keys()][0])
+    env.connect(name, ['ctx_execute', 'ctx_index', 'ctx_search'])
+    await env.hub.reconcile()
+
+    // Only real user prompts are journalled; injected context is ignored.
+    env.emit('agent/inbox/claimed', { agent: a, turn: 1, message: { id: 'u0', role: 'user', content: [{ type: 'text', text: 'not a prompt' }], source: { kind: 'runtime-context' } } })
+    env.emit('agent/inbox/claimed', { agent: a, turn: 1, message: { id: 'u1', role: 'user', content: [{ type: 'text', text: 'remember the widget' }], source: { kind: 'user' } } })
+    await env.waitUntil(() => hookCalls.some(call => call.event === 'UserPromptSubmit'))
+    const promptCall = hookCalls.find(call => call.event === 'UserPromptSubmit')
+    assert.equal(promptCall.fields.prompt, 'remember the widget')
+    assert.equal(promptCall.sessionId, 'a')
+    assert.equal(promptCall.serverName, name)
+    assert.ok(samePath(promptCall.cwd, root))
+    assert.equal(hookCalls.filter(call => call.event === 'UserPromptSubmit').length, 1)
+
+    const userMessage = { id: 'u2', role: 'user', content: [{ type: 'text', text: 'next' }], source: { kind: 'user' } }
+    const first = await env.preStep(a, { kind: 'enter', messages: [userMessage] })
+    assert.equal(first.kind, 'enter')
+    assert.equal(first.messages.length, 2)
+    assert.deepEqual(first.messages[0], userMessage)
+    assert.equal(first.messages[1].role, 'user')
+    assert.equal(first.messages[1].content[0].text, `start-notice ${name}`)
+    assert.equal(first.messages[1].source.kind, 'context-enhance')
+    assert.equal(first.messages[1].source.provider, 'context-mode')
+    assert.ok(first.messages[1].id)
+
+    const second = await env.preStep(a, { kind: 'enter', messages: [userMessage] })
+    assert.equal(second.messages.length, 1, 'the SessionStart notice is injected only once')
+
+    // compaction/end marks the attachment; the next entering step gets the state block.
+    env.emitArgs('session/event', a.session, { type: 'compaction/end' })
+    env.emitArgs('session/event', a.session, { type: 'step/end' })
+    const afterCompact = await env.preStep(a, { kind: 'enter', messages: [userMessage] })
+    assert.equal(afterCompact.messages.length, 2)
+    assert.equal(afterCompact.messages[1].content[0].text, 'compact-block')
+    assert.equal(hookCalls.filter(call => call.event === 'SessionStart' && call.fields.source === 'compact').length, 1)
+
+    // A rejected step never receives injected messages.
+    env.emitArgs('session/event', a.session, { type: 'compaction/end' })
+    const rejected = await env.preStep(a, { kind: 'reject' })
+    assert.equal(rejected.kind, 'reject')
+    assert.equal('messages' in rejected, false)
+
+    // Empty hook answer falls back to the ctx_resume tool.
+    compactAnswer = ''
+    env.emitArgs('session/event', a.session, { type: 'compaction/end' })
+    const fallback = await env.preStep(a, { kind: 'enter', messages: [userMessage] })
+    assert.equal(fallback.messages.length, 2)
+    assert.ok(env.internalCalls.some(call => call.name === `mcp__${name}__ctx_resume`))
+
+    const view = env.hub.state().providers.find(provider => provider.id === 'context-mode')
+    assert.equal(view.stats.prompts, 1)
+    assert.equal(view.stats.compactions, 3)
+    assert.equal(view.stats.resumed, 2)
+  } finally {
+    await env.dispose()
+    rmSync(root, { recursive: true, force: true })
+  }
 })

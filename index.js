@@ -22,9 +22,16 @@ export const name = 'dsh-context-enhance'
 /** The hub cannot register either half (or scope them per agent) without these registries. */
 export const inject = ['skills', 'mcpManager', 'tools']
 
-/** `enabled`: provider id -> on/off, persisted in the profile's cordis patch. */
+/**
+ * `enabled`: provider id -> on/off, persisted in the profile's cordis patch.
+ * The numeric keys tune the tool pipeline and idle reclamation; they are
+ * volatile too so the Settings page can change them without a reload.
+ */
 export const Config = Schema.object({
   enabled: Schema.dict(Schema.boolean()).default({}).volatile(),
+  readDenyBytes: Schema.number().min(1024).max(1048576).default(16 * 1024).volatile(),
+  replaceTriggerBytes: Schema.number().min(256).max(1048576).default(4 * 1024).volatile(),
+  idleTtlMinutes: Schema.number().min(1).max(1440).default(5).volatile(),
 })
 
 export function apply(ctx, config) {
