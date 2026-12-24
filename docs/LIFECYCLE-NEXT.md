@@ -37,8 +37,14 @@
   命令文本带安装命令；用户装好后 `/enhance retry serena`。P2a 的 HostToolManager 沿用同一降级，
   不为此另做一套 UI。
 
-**结论（2026-12-24）**：未在真机上用缺工具 PATH 实测（S1 仍待验证）。P2a 的实现保留了原有降级：
-命令处理器提问失败/没有 agent → 任务落 `needs-install` + 命令；`/enhance retry` 再试。
+**结论（2026-12-24，已在 sandbox 实测通过）**：把沙盒启动 PATH 中带 `uv/uvx` 的 shim 目录去掉
+（保留 node / npm / git），清掉 projB 的 `.codegraph/.serena/.sidegraph/graphify-out` 与 ledger 后
+在会话发送 `/enhance init`。实测：CodeGraph 先 ready；`state.setups` 为 `serena:checking,
+sidegraph:checking` 而 `state.tools` 为 `uv:asking`（两个 Provider 共用**一个** uv 任务/一张卡）；
+会话出现「uv 工具运行器安装授权」卡；点选项「让 Agent 安装」并提交后，uv 安装成功并自动继续
+（tools `uv:ready, git:ready, graphify:asking`，Serena 开始执行配方）。选择路径已验证；随后
+Serena 因这个裁剪环境缺少 uv 工具环境变量报 `EOF when reading a line`（环境问题，与授权链路无关）。
+没有提问服务/agent 时仍按原降级落 `needs-install` + 命令。
 
 ### S2 · `storageDomain` 往返 + 打包烟测（V3）
 
@@ -478,8 +484,8 @@ host.ensureBootstrap(provider, root, agent)        // 现在直接调 bootstrap.
 
 ## 11. 风险 / 未决
 
-- **S1 未验证**：命令处理器中的授权卡若不工作，P2a 的缺工具路径在 `/enhance` 下会落到
-  `needs-install`（能继续，但需用户自行安装后 retry/设置页）。先做 S1 再定 UI 文案。
+- **S1 已实测（2026-12-24）**：缺 uv 时 `/enhance init` 的原生授权卡出现、选「让 Agent 安装」并
+  提交后安装并自动继续；相同风险降级（无提问服务 → `needs-install`）仍保留。
 - **S2 未验证**：若 storageDomain 的 schema/打包解析有坑，P2b 先以内存 ledger 落地，跨重启
   能力延期并在 UI 上明确提示（`storage: memory`）。
 - **`gate.settled` 观察写 ledger** 需要保证所有任务入口都过 service（§3.3）；在代码评审时用
@@ -517,10 +523,14 @@ host.ensureBootstrap(provider, root, agent)        // 现在直接调 bootstrap.
 
 尚未实现 / 仍待验证：
 
-- **S1**：真实缺工具 PATH 下 `/enhance init` 的命令处理器授权卡（沿用原降级，真机未测）。
+- ~~**S1**~~：已实测（见 §1 S1）：缺工具时 `/enhance init` 弹出原生授权卡，选「让 Agent 安装」并
+  提交后安装并自动继续；两个 Provider 共用一张 uv 卡。
 - **P3b 双语部分**：`questions.js` 的问题卡片文案与 `/enhance` 结果文本尚未中英并列（设置页 UI
   已双语）；相关测试仍按现有中文文案断言。
 - **P3c**：Agent 工具 `context_enhance_project` 未注册。
-- `pnpm pack` 后安装冒烟未做（沙盒以 link: 方式加载）。
+- **`pnpm pack` 冒烟（2026-12-24）**：SDK 与根包 tgz 均生成；SDK tgz 含
+  `src/lifecycle/machine/*`、`src/lifecycle/ledger.js`，解开后 `import` 成功导出
+  `createHostToolManager / defineHostTool / createLifecycleService / toolLifecycleOf`（均为 function）。
+  根包 tgz 的宿主 peer 解析未在解包目录重验（沙盒仍是 `link:` 加载）。
 - 更新 `docs/LIFECYCLE-NEXT.md` 早先的估计性描述（例如 `state.setups[].log` 仅在内存任务存在
   时有值；`state.tools` 包含全部尝试过的工具状态）。

@@ -389,8 +389,10 @@ packages/sdk/                      @morning-start/dsh-context-enhance-sdk（work
   本次进程内状态，state 里 `storage: 'memory'`，设置页会提示）。主机工具按一条车道串行安装，
   同 key 并发只问一次、装一次；`/enhance init` 的项目并发默认 2。刷新失败但产物仍有效 → 显示
   ready + warning；产物缺失 → pending。**尚未做**：问题卡片与 `/enhance` 结果的中英并列文本
-  （设置页 UI 已双语）；Agent 工具（P3c）；命令处理器中缺工具时授权卡的真机验证（S1）；
-  修改 revision/pins 后的重跑仅由单测覆盖。
+  （设置页 UI 已双语）；Agent 工具（P3c）；修改 revision/pins 后的重跑仅由单测覆盖。
+  **S1 已实测**：去掉 PATH 中 uv 的 shim 后，`/enhance init` 在会话里弹出原生授权卡；两个等 uv
+  的 Provider 共用一张卡（`tools: uv asking`、`setups: serena/sidegraph checking`）；选
+  「让 Agent 安装」并提交后 uv 安装成功并自动继续到 graphify 的提问。
 - **同名外部 MCP 复用**只适用于全局 Provider（如 CodeGraph）：本插件无法停掉外部服务；关闭开关
   只撤销自己的技能。外部服务被禁用/删除时，下一次对账会自动改注册/启动自己的同名服务（首选
   名被占用则用 `<name>-enhance`）。如果外部同名独立行尚未产出任何工具（连接中/失败），工具
@@ -630,9 +632,16 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 - **排障中确认的两点**：`domainTable` 的 record schema 必须是 zod（`.parse` 校验；storage-domain
   的 Config 才是 schemastery）；`ctx.inject(['storageDomain'])` 的 attach 必须等待构造时正在进行的
   `open()`，否则 `already-open` 会把 ledger 打回 memory。均已修复并由单测/沙盒复验。
-- **尚未验证/未做**：真实缺工具 PATH 下命令处理器的授权卡（S1）；`pnpm pack` 后安装包冒烟；
-  多 Provider 同时缺 uv 的真机一轮（单测 + `host-tools` 用例覆盖）；问题卡片与命令结果双语；
-  Agent 工具（P3c）。
+- **S1 真机验证（2026-12-24）**：从沙盒 PATH 去掉含 `uv/uvx` 的 shim 目录（保留 node/npm/git），
+  清掉 projB 产物与 ledger 后 `/enhance init`：原生「uv 工具运行器安装授权」卡出现在会话；
+  state 显示 `tools.uv=asking` 而 Serena/Sidegraph 同时 `checking`（一张卡/一个 uv 任务）；
+  用真实点击选中「让 Agent 安装」并提交后，uv 安装成功、`tools` 变为 `uv:ready, git:ready,
+  graphify:asking`，Serena 继续跑配方（该裁剪环境随后因 uv 环境变量缺失报 EOF，属环境问题）。
+- **pnpm pack 冒烟（2026-12-24）**：SDK 与根包 tgz 生成成功；SDK tgz 包含 `lifecycle/machine/*` 与
+  `lifecycle/ledger.js`；解开后 import 成功导出 `createHostToolManager`、`defineHostTool`、
+  `createLifecycleService`、`toolLifecycleOf`。根包 tgz 的宿主 peer 解析未在解包目录重验
+  （沙盒仍以 `link:` 加载）。
+- **尚未验证/未做**：问题卡片与命令结果双语；Agent 工具（P3c）。
 
 ## 许可
 
