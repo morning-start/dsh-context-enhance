@@ -59,7 +59,8 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
   跳过并标出「本次跳过」，失败 / 待装 / 跳过项会被显式重试。还有 `/enhance status|retry|cancel|help`。
   初始化完成后对发起会话走一次正常激活以预热 MCP。每个工具通过 `defineToolLifecycle` 只实现
   自己有的生命周期阶段（机器前置 / 项目阶段都可缺省，例如 Context Mode 没有项目阶段）；
-  设计、边界与实测见 [docs/LIFECYCLE.md](docs/LIFECYCLE.md)（阶段 1 已实现）。
+  设计、边界与实测见 [docs/LIFECYCLE.md](docs/LIFECYCLE.md)（阶段 1 已实现）；P2–P3 的后续
+  实施设计（共享主机工具、ledger、并发、设置页）见 [docs/LIFECYCLE-NEXT.md](docs/LIFECYCLE-NEXT.md)。
 - **全局只保留一个**：任意会话的首次回合启动唯一全局实例，所有会话共享；按使用它的会话计数，
   最后一个使用者释放后 5 分钟停止（下次使用再启动）。技能保持注册到全局层，开销可忽略。
 - **项目级按会话工作目录启动**：监听 `agent/created` / `agent/disposed`、`agent/inbox/claimed`，
