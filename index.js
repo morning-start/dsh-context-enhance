@@ -18,7 +18,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import Schema from '@deepseek-ai/schemastery'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { loadCatalog, createHub, ROW_ID, registerHttpApi, createBootstrap } from '@morning-start/dsh-context-enhance-sdk'
+import { loadCatalog, createHub, ROW_ID, registerHttpApi, createBootstrap, registerCommands } from '@morning-start/dsh-context-enhance-sdk'
 
 export const name = 'dsh-context-enhance'
 
@@ -75,6 +75,8 @@ export function apply(ctx, config) {
   })
   hub.start()
   registerHttpApi(ctx, hub)
+  // Optional: no command registry on headless hosts, the plugin still works.
+  registerCommands(ctx, hub)
 }
 
 export { ROW_ID }

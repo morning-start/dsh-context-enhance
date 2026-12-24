@@ -1,6 +1,8 @@
 # 生命周期与项目初始化（`/enhance init`）设计
 
-> 状态：**设计稿（2026-12-24），尚未实现**。基线：`aea56d0`（0.2.0 自动初始化 + pnpm workspace SDK）。
+> 状态：**阶段 1 已实现（2026-12-24）**——`/enhance` 命令、`Lifecycle` 服务、按工具实现的
+> `defineToolLifecycle` 契约；阶段 2+ 仍是设计。实现范围与实测见第 8 节。
+> 设计基线：`aea56d0`（0.2.0 自动初始化 + pnpm workspace SDK）。
 > 相关：[自动初始化](AUTO_INIT.md) · [Provider 清单](PROVIDERS.md) · [README](../README.md)
 
 ## 0. 结论
@@ -179,7 +181,7 @@ failed / error`。`waiting` 时由 `setup.state !== 'ready'` 推导文案「等�
 | `/enhance status` | — | 只读：probe + 任务快照 + ledger | 不动 |
 | `/enhance retry` | — | 重跑失败/待装/跳过/取消的任务（当前会话 root 下） | 实例在下次激活时按 gate 重判 |
 | `/enhance cancel` | — | abort 当前会话 root 下的进行中任务（不删任何东西） | 不动 |
-| 设置页按 root「初始化 / 刷新 / 重试 / 取消」 | — | 同 `/enhance`，root 来自按钮所在行；没有在线会话而缺工具 → `needs-install`（见 4.5） | 不预热 |
+| 设置页按 root「初始化 / 刷新 / 重试 / 取消」 | — | 同 `/enhance`，root 来自按钮所在行；没有在线会话而缺工具 → `needs-install`（见 4.6） | 不预热 |
 | 插件 / DSH 重启 | 从 settings 恢复 | `hydrate` ledger + 后台 probe；没有任务 | 不启动进程，等激活 |
 | `definitionRevision` 或固定版本变化（插件升级） | — | 记录失配 → `pending`；下次 init / 激活重跑 | 既有实例按新配置 |
 | probe 发现产物缺失/损坏 | — | `pending`；下次 init / 激活重建 | gated 等新 ready |
@@ -233,7 +235,7 @@ DSH 的 `ctx.commands` 是交互式 UI 的人类命令面：处理器拿到 `{ a
   任务本身不跟着死——它们是 hub 作用域的后台任务；用 `/enhance status` 再看结果。
   （`ctx.commands` 的取消只停止等待，处理器要自己遵守 signal；这里刻意**不**把调用方
   signal 传给任务，避免切走页面就把安装/索引杀掉。）
-- 设置页 HTTP、将来的 Agent 工具调用的是**同一个 service 方法**（见 4.1、4.3），不复制逻辑。
+- 设置页 HTTP、将来的 Agent 工具调用的是**同一个 service 方法**（见 4.1、4.4），不复制逻辑。
 
 ### 3.2 一次 `init` 的步骤
 
@@ -249,7 +251,7 @@ DSH 的 `ctx.commands` 是交互式 UI 的人类命令面：处理器拿到 `{ a
 
 3. Plan（只读，零副作用）
    对每个目标：
-     probe = definition.probe(ctx)                        // 仅文件系统检查
+     probe = lifecycle.probe({ root, provider })         // 仅文件系统检查
      record = ledger.get(providerId, root)               // 匹配 revision + pins 才算数
      state = probe && record.ok ? ready : needs-init
      tools = 该配方会用到而本机缺的工具（which 查，不安装）
@@ -257,7 +259,7 @@ DSH 的 `ctx.commands` 是交互式 UI 的人类命令面：处理器拿到 `{ a
    否则把 needs-init / refresh 的目标交给任务注册表。
 
 4. 执行（共享工具串行，项目步骤有限并发，见 3.4）
-   对每个目标：
+   对每个目标（阶段 1 顺序执行；阶段 2 起按车道并发）：
      ready 且非 refresh       → 跳过（结果复用）
      已有同键任务（任何入口起的）→ join 同一个任务，不重复问、不重复装
      非 ready 且无任务           → 启动任务（走现有 runner 的 ensure/restart 路径）
@@ -388,7 +390,7 @@ ledger 记录里存 `definitionRevision` + `pins`。ready 判定 = `probe.ok` �
   POST 后立即拉一次。
 - 已知边界：设置页是全局页，不绑定会话；它只能对**已知 root**（ledger / 任务 / 活动会话）
   触发初始化。缺工具且当时没有在线 agent 可提问 → 直接 `needs-install` 并显示命令与
-  「到会话里运行 /enhance init」提示（见 4.5）。
+  「到会话里运行 /enhance init」提示（见 4.6）。
 
 ## 4. 本项目如何编排
 
@@ -396,91 +398,129 @@ ledger 记录里存 `definitionRevision` + `pins`。ready 判定 = `probe.ok` �
 
 ```
 根 index.js（DSH 适配层）
-  Config / consent / 取得 ctx 上的可选服务
+  Config / consent / 取得 ctx 上的可选服务；registerCommands() 注册 /enhance
         │  组装
         ▼
 createHub（packages/sdk/src/hub.js）── 拥有策略 + Lifecycle
-   ├─ Lifecycle（新 lifecycle/service.js）
-   │    plan(agent|cwd, opts) / init(...) / status(...) / retry(...) / cancel(...) / subscribe()
-   │    ├─ rootFor：来自各策略（按 provider）        ← 统一规则，不再分散
-   │    ├─ probes：bootstrap/definitions.js 的 probe
-   │    ├─ tasks ：bootstrap/runner.js（改造：单飞、状态、ask、日志、取消、refresh 语义）
-   │    ├─ tools ：lifecycle/tool-manager.js（uv / codegraph-cli / graphify 单飞+同意+PATH）
-   │    └─ ledger：lifecycle/ledger.js（storageDomain | 内存）
+   ├─ Lifecycle（lifecycle/service.js，阶段 1 已实现）
+   │    plan / init / status / retry / cancel
+   │    ├─ rootFor：scopes/root.js（按 provider，策略与 init 共用）
+   │    ├─ lifecycleOf：lifecycle/tools/*.js（每个工具自己的 machine? / project?）
+   │    ├─ tasks ：bootstrap/runner.js（单飞、状态、ask、日志、取消、retry/refresh 选项）
+   │    ├─ tools ：lifecycle/tool-manager.js（阶段 2 计划：uv / codegraph-cli / graphify）
+   │    └─ ledger：lifecycle/ledger.js（阶段 2 计划：storageDomain | 内存）
    ├─ Strategies（global / project / session）── MCP 运行时 + 会话能力
-   │    gate = host.ensureSetup(provider, root, agent)  → { gated, state, settled }
-   ├─ commands.js（新）── /enhance 解析与文本；调 hub 的同一个 service
-   └─ http.js（改）── state 增加 setups；POST /init、/cancel；其余不变
+   │    gate = host.ensureBootstrap(provider, root, agent) → { gated, state, settled }
+   ├─ commands.js（已实现）── /enhance 解析与文本；调 hub 的同一个 service
+   └─ http.js（阶段 2/3）── state 增加 setups；POST /init、/cancel；其余不变
 ```
 
 规则：
 
-- **根包只做 DSH 适配**：Config schema、把 `ctx.get('storageDomain')` 交给 hub、可选注册
-  `/enhance`、现有 HTTP 注册。不放生命周期逻辑。仍然不产 `.d.ts`、仍然无构建步骤。
+- **根包只做 DSH 适配**：Config schema、注册 `/enhance`、现有 HTTP 注册；阶段 2 再把
+  `ctx.get('storageDomain')` 交给 hub。不放生命周期逻辑。仍然不产 `.d.ts`、仍然无构建步骤。
 - **SDK 不直接 import DSH 运行时**（与现状一致：`schemastery`、`dsh-scope` 是 peer；
   `defineDomain` 例外，见 3.6，需要在实现前验证打包/解析）。核心函数继续只通过注入的端口
   （exec、which、questions、now、storage）触达外界，方便假实现单测。
-- **策略只负责运行时与会话**：root 解析规则从 `project.js` 的私有 `resolveProjectRoot` 与
-  `global.js` 的 `bootstrapRootFor` 抽到一个共同位置（如 `scopes/root.js`），策略与
-  Lifecycle 共用；策略的 MCP 启动仍等 gate ready（现有 `ensureBootstrapFor` 逻辑保留）。
-- **配方不感知其他 Provider**：`definitions.js` 只说"我需要 uv / 需要 graphify / 产物是什么"，
-  共享与排序由 tool-manager / lane 负责。`ensureUv`、`ensureCodegraphCli`、Graphify 安装
-  三个分支从 definitions 搬到 tool-manager（失败文案/命令保持原样）。
+- **策略只负责运行时与会话**：root 解析规则已从 `project.js` 的私有 `resolveProjectRoot` 与
+  `global.js` 的 `bootstrapRootFor` 抽到 `scopes/root.js`，策略与 Lifecycle 共用；策略的
+  MCP 启动仍等 gate ready（`ensureBootstrapFor` 逻辑保留）。
+- **配方不感知其他 Provider**：工具模块只说"我需要 uv / 需要 graphify / 产物是什么"，
+  共享与排序由 tool-manager / lane 负责（阶段 2）。阶段 1 里 `ensureUv`、`ensureCodegraphCli`、
+  Graphify 安装仍由 `lifecycle/tools/shared.js` 提供、由配方调用。
 - **一个操作一个服务方法、多个入口**：`hub.initProject({ agent?, root?, providerIds?,
-  refresh? })` 是命令、设置页 HTTP、未来 Agent 工具的共同入口；设置页的 `retry(id)` 变成
-  薄包装（对已知 root 调同一服务的 retry）；Consent 只能由 userQuestions 回答。
+  refresh? })`（以及 `retryProjectInit` / `projectInitStatus` / `cancelProjectInit`）是命令、
+  设置页 HTTP、未来 Agent 工具的共同入口；Consent 只能由 userQuestions 回答。
 
-### 4.2 目标模块清单
+### 4.2 工具生命周期接口：每个工具只实现自己有的阶段（已实现）
 
-| 文件 | 动作 | 职责 |
-|---|---|---|
-| `packages/sdk/src/lifecycle/service.js` | 新 | `Lifecycle`：plan / init / status / retry / cancel / subscribe；批次汇总 |
-| `packages/sdk/src/lifecycle/tool-manager.js` | 新 | 工具键单飞、探测、安装、PATH 覆盖、同意文案上下文、安装车道 |
-| `packages/sdk/src/lifecycle/ledger.js` | 新 | `SetupLedger`：storageDomain 适配、记录校验、内存降级 |
-| `packages/sdk/src/commands.js` | 新 | `/enhance` 语法、目标检查、文本摘要；`ctx.inject(['commands'])` |
-| `packages/sdk/src/scopes/root.js` | 新 | 统一的 `rootFor(provider, cwd/agent)`；global / project 共用 |
-| `packages/sdk/src/bootstrap/definitions.js` | 改 | 每个配方加 `probe` / `revision` / `pins`；改用 `ctx.requireTool(...)` |
-| `packages/sdk/src/bootstrap/runner.js` | 改 | 任务内核：`ensure` 支持加入现有任务/重开非 ready 任务/`mode: refresh`；刷新失败保持 ready；`sharedDirs` 移出 |
-| `packages/sdk/src/bootstrap/questions.js` | 改 | 文案补英文；一张卡说明"哪些 Provider 需要这个工具" |
-| `packages/sdk/src/hub.js` | 改 | 组装 Lifecycle；`state()` 增加 `setups` 与每 Provider 的 `setup` 摘要；`initProject` / `cancelInit`；`activateAgent` 供命令预热 |
-| `packages/sdk/src/scopes/{global,project}.js` | 改 | root 解析改用共用函数；`ensureBootstrap` 更名/包装为 `ensureSetup`（保留旧名可后移） |
-| `packages/sdk/src/http.js` | 改 | `GET /state` 带 `setups`；`POST /init`、`POST /cancel`（同源+JSON+登录不变） |
-| `index.js` | 改 | 提供 storage getter；可选注册 `/enhance`（`ctx.inject(['commands'])`）；其余装配不变 |
-| `client.js` | 改 | 初始化/运行两行；按 root 列表与按钮；轮询条件 |
-| `packages/sdk/test/*.test.mjs` | 增 | 见第 5 节 |
-
-### 4.3 接口草案（JSDoc 形状，非最终代码）
+接口在 `packages/sdk/src/lifecycle/contract.js`：`defineToolLifecycle(spec)` 只有 `id` 必填，
+`machine` 与 `project` 都可选；每个内置工具一个模块（`packages/sdk/src/lifecycle/tools/<id>.js`），
+只写自己有的部分：
 
 ```js
-// Lifecycle（hub 暴露同名方法）
-plan({ agent, root, providerIds })        // 只读：{ cwd, targets[], noSetup[], tools[] }
-init({ agent, root, providerIds, refresh })   // → InitRun { targets, snapshot(), settled }
-status({ agent, root, providerIds })      // 只读快照：目标任务状态 + 所有已知 setups
-retry({ agent, root, providerIds })       // 同 init 的目标，但只处理非 ready（或显式列出）的
-cancel({ agent, root, providerIds })      // → 取消的任务数
-subscribe(listener)                       // 状态变化通知（HTTP 仍轮询；策略 gate 用 promise）
+// codegraph.js：有机器前置，也有项目阶段（门控）
+export const codegraphLifecycle = defineToolLifecycle({
+  id: 'codegraph',
+  machine: { requires: ['codegraph-cli'] },
+  project: {
+    gated: true, refreshMs: REFRESH_MS, revision: 1, pins: { codegraph: '1.6.7' },
+    probe({ root }) { return { ok: existsSync(join(root, '.codegraph')) } },
+    async setup(ctx) { /* 缺 CLI 先问；缺索引 init，否则 sync；最后验证产物 */ },
+  },
+})
 
-// 任务的对外形状（runner 已有，补 mode/version）
-Task = { key, providerId, root, state, step, message, command, log,
-         mode: 'init' | 'refresh', refreshing: boolean, updatedAt, finishedAt }
-
-// 配方（definitions）新增
-{
-  id, gated, refreshMs, revision: 1, pins: { 'serena-agent': '2.1.0' },
-  probe(ctx) { /* 同步 fs 检查 → { ok, detail? } */ },
-  async run(ctx) { /* 通过 ctx.requireTool('uv'|'codegraph-cli'|'graphify') 要工具 */ },
-}
-
-// 工具管理器
-requireTool(key, { agent, signal, label, providers })  // → { ok: true } | { ok:false, state, message, command }
-
-// state 增量（向后兼容：bootstrap 聚合字段保留一个版本）
-state.setups = [{ providerId, root, state, step, message, command, updatedAt,
-                  revision, pins, refreshing }]
-state.providers[i].setup = { state, step, message, command } | null   // 该 Provider 的聚合（不替代 setups）
+// context-mode.js：只有机器前置，没有项目阶段
+export const contextModeLifecycle = defineToolLifecycle({
+  id: 'context-mode', title: 'Context Mode', machine: { requires: ['node', 'npx'] },
+})
 ```
 
-### 4.4 与现有 API 的兼容
+| 工具 | `machine.requires` | `project` | 门控 |
+|---|---|---|---|
+| CodeGraph | `codegraph-cli` | 有：`.codegraph/`，`probe` + `setup` | 是 |
+| Serena | `uv` | 有：`.serena/project.yml` | 否 |
+| Sidegraph | `uv`、`git`、`graphify` | 有：`.sidegraph/` + `graphify-out/graph.json` | 是 |
+| Context Mode | `node`、`npx` | 无 | — |
+
+运行时的加载、空闲回收、技能 / 工具可见性不在这层重复实现：仍由 `provider.scope` 选中的
+策略负责（`src/scopes/*.js`）。`defineToolLifecycle` 在模块加载时校验（缺 `probe` / `setup`、
+非法 `gated` / `pins` 直接抛错），并把 `project.setup` 映射为 runner 认识的 `run`；工具作者只面对
+这一种形状。`src/bootstrap/definitions.js` 只剩兼容再导出。生命周期服务用
+`toolLifecycleOf(provider)`（`bootstrap` id，或 provider id）找到工具；`hasProject === false`
+的工具被列为「无需项目初始化」，不被当成错误。
+
+### 4.3 目标模块清单（带阶段 1 状态）
+
+| 文件 | 状态 | 职责 |
+|---|---|---|
+| `packages/sdk/src/lifecycle/contract.js` | 已实现 | `defineToolLifecycle`：`machine?` / `project?` 可选分组 + 校验 |
+| `packages/sdk/src/lifecycle/tools/*.js` | 已实现 | 每个工具一个模块（codegraph / serena / sidegraph / context-mode）+ 共用 helpers + 注册表 |
+| `packages/sdk/src/bootstrap/definitions.js` | 已实现 | 兼容再导出（旧名字仍是同一批对象） |
+| `packages/sdk/src/lifecycle/service.js` | 已实现（阶段 1 版） | plan / init / status / retry / cancel；按 Provider 解析 root；顺序执行；不做持久化 |
+| `packages/sdk/src/commands.js` | 已实现 | `/enhance` 语法、目标检查、文本摘要；`ctx.inject(['commands'])` |
+| `packages/sdk/src/scopes/root.js` | 已实现 | 统一的 `providerRootFor(provider, cwd)`；策略与 init 共用 |
+| `packages/sdk/src/bootstrap/runner.js` | 已实现（部分） | `ensure` 支持 `retry` / `refresh`；按根 `cancel(providerId, root)`；根部摘要带 mode / updatedAt。refresh 失败保持 ready 留到阶段 2 |
+| `packages/sdk/src/hub.js` | 已实现（部分） | 组装 Lifecycle；暴露初始化方法；默认 init 后预热会话。`state.setups` 留到阶段 2 |
+| `packages/sdk/src/scopes/{global,project}.js` | 已实现 | root 解析改用 `scopes/root.js` |
+| `packages/sdk/src/http.js` | 阶段 2/3 | `GET /state` 带 `setups`；`POST /init`、`POST /cancel` |
+| `packages/sdk/src/lifecycle/tool-manager.js` | 阶段 2 | 工具键单飞、探测、安装、PATH 覆盖、安装车道 |
+| `packages/sdk/src/lifecycle/ledger.js` | 阶段 2 | `SetupLedger`：storageDomain 适配、记录校验、内存降级 |
+| `packages/sdk/src/bootstrap/questions.js` | 阶段 3 | 文案补英文；一张卡说明"哪些 Provider 需要这个工具" |
+| `index.js` | 已实现（部分） | 注册 `/enhance`；阶段 2 再传 storage getter |
+| `client.js` | 阶段 3 | 初始化/运行两行；按 root 列表与按钮；轮询条件 |
+| `packages/sdk/test/*.test.mjs` | 已实现 | `lifecycle.test.mjs`（17 项）+ `hub.test.mjs` 新增 2 项；全量 67 项 |
+
+### 4.4 接口（阶段 1 已实现的实际形状）
+
+```js
+// hub（也是/将要是命令、HTTP、Agent 工具的同一入口）
+await hub.initProject({ agent, root?, providerIds?, refresh? })
+// → { cwd, root, results: [{ providerId, name, root, state, step, message, command,
+//                            updatedAt, reused? }], noSetup: [{ providerId, name, enabled, requires }] }
+await hub.retryProjectInit({ agent, root?, providerIds? })     // 同 init，不 refresh
+hub.projectInitStatus({ agent, root?, providerIds? })         // 只读，不创建任务
+hub.cancelProjectInit({ agent, root?, providerIds? })         // → { cancelled: [...] }
+
+// runner 的单个任务（根部摘要）
+{ root, state, step, message, command, mode: 'init' | 'refresh', updatedAt }
+
+// 工具自己实现的契约（defineToolLifecycle）
+defineToolLifecycle({
+  id, title?,
+  machine?: { requires?: string[] },
+  project?: {
+    gated?, refreshMs?, revision?, pins?,
+    probe({ root, provider }) { /* 同步只读 → boolean | { ok, detail? } */ },
+    async setup(ctx) { /* → { state, message?, command? }；经 ctx.exec/ask/which/step/log */ },
+  },
+})
+```
+
+阶段 2 起会在 `state` 增加 `setups` / `providers[].setup`，以及工具管理器
+`requireTool(key, { agent, signal, label, providers })`（草案见第 5 节阶段 2）。
+
+### 4.5 与现有 API 的兼容
 
 - `Config` 不改键；`installConsent` 语义不变。新配置（如并发上限）留到需要时再加。
 - `hub.ensureBootstrap` 保留：策略继续通过 gate 对象工作；底层由 Lifecycle 提供同样的
@@ -491,7 +531,7 @@ state.providers[i].setup = { state, step, message, command } | null   // 该 Pro
 - Provider 清单不变；`bootstrap` id 仍只允许内置三种（自定义配方的扩展留到以后：把
   definitions 注册表传进来即可）。
 
-### 4.5 设置页触发时没有会话怎么办
+### 4.6 设置页触发时没有会话怎么办
 
 `userQuestions.ask` 需要 `agent`。设置页按钮的 root 来自 ledger/任务，不一定有在线 agent：
 
@@ -503,7 +543,9 @@ state.providers[i].setup = { state, step, message, command } | null   // 该 Pro
 
 ## 5. 分期与验收
 
-### 阶段 1：入口（先用起来）
+### 阶段 1：入口（先用起来）—— ✅ 已实现（2026-12-24）
+
+实际落地的内容与沙盒实测见第 8 节；下面保留最初的验收口径。
 
 改：`scopes/root.js` 抽根解析；`lifecycle/service.js` 最小版（plan = 目标选择；init/status/
 retry/cancel 包装现有 runner；不持久化）；`commands.js` + `index.js` 注册；`hub` 暴露方法；
@@ -522,9 +564,9 @@ retry/cancel 包装现有 runner；不持久化）；`commands.js` + `index.js` 
 
 ### 阶段 2：真正编排（共享前置、持久化、正确状态）
 
-改：`tool-manager.js` 抽出（uv / codegraph-cli / graphify 单飞 + 车道）；`definitions` 加
-`probe/revision/pins` 并改用 `requireTool`；`ledger.js`（storageDomain）；runner 重构
-（join/restart、refresh 语义、刷新失败保持 ready）；`hub.state` 增加 `setups` 与 `setup`。
+改：`tool-manager.js` 抽出（uv / codegraph-cli / graphify 单飞 + 车道）；让已声明的
+`probe/revision/pins` 驱动 ready 判定，配方改用 `requireTool`；`ledger.js`（storageDomain）；
+runner 重构（refresh 失败保持 ready）；`hub.state` 增加 `setups` 与 `setup`。
 
 - 验收：全新环境（缺 uv、缺 graphify）下 `/enhance init`：uv 只问一次、graphify 只问一次，
   Serena 与 Sidegraph 都 ready；第二次立即「全部已就绪」且不 spawn；重启插件后
@@ -565,9 +607,54 @@ retry/cancel 包装现有 runner；不持久化）；`commands.js` + `index.js` 
 
 | # | 假设 | 验证方式 / 失败时的退路 |
 |---|---|---|
-| V1 | 会话命令处理器里 `userQuestions.ask({ agent, signal, questions })` 能弹出原生卡片 | 阶段 1 沙盒实测；不能则由任务降级 `needs-install`，命令显示命令并指到设置页/会话重试 |
-| V2 | 在插件全局上下文 `ctx.commands.register()` 可用，`/enhance` 不与第一方/别名冲突 | 阶段 1 安装后看 `/` 列表与执行 `/enhance help` |
+| V1 | 会话命令处理器里 `userQuestions.ask({ agent, signal, questions })` 能弹出原生卡片 | **阶段 1 未实测**（沙盒里工具都已安装）；后续用缺工具环境验证；不能则由任务降级 `needs-install` |
+| V2 | 在插件全局上下文 `ctx.commands.register()` 可用，`/enhance` 不与第一方/别名冲突 | ✅ 已验证：沙盒里 `/enhance help`、`init`、`status` 正常渲染（2026-12-24） |
 | V3 | `ctx.storageDomain` 在当前桌面可用，SDK 声明 `defineDomain` 的 zod 依赖可解析、打包后仍可加载 | 阶段 2 在沙盒与 `pnpm pack` 产物里各验一次；不可用则内存降级、跳过能力按未记录处理 |
-| V4 | 命令等待期间用户切走/取消调用，任务继续后台运行，`/enhance status` 可查 | 阶段 1 实测；否则改为"启动即返回 + 状态卡查看"，并在文档改口径 |
+| V4 | 命令等待期间用户切走/取消调用，任务继续后台运行，`/enhance status` 可查 | **未实测**；实现上命令等待终态，任务不持有调用方 signal（调用方中止不会杀任务）。若真机行为不符，改为"启动即返回 + 状态卡查看" |
 | V5 | `state.setups` 增加后，旧 `client.js` 仍能渲染（多字段忽略） | 阶段 2 更新 client 前用旧设置页跑一次 |
 | V6 | 现有 `installConsent` 在真实设置更新路径下能持久化并在重启后生效 | 阶段 2 的「总是让 Agent 自动安装」实测（此前只有单测） |
+
+## 8. 实现状态（阶段 1，2026-12-24）
+
+已落地（代码与测试）：
+
+| 部分 | 文件 | 说明 |
+|---|---|---|
+| 生命周期契约 | `packages/sdk/src/lifecycle/contract.js` | `defineToolLifecycle`；`machine?` / `project?` 可选 + 加载时校验；`normalizeProbeResult` |
+| 每工具实现 | `packages/sdk/src/lifecycle/tools/{codegraph,serena,sidegraph,context-mode,shared,index}.js` | 三个项目配方迁入各自模块；Context Mode 只声明机器前置；`shared.js` 是共用步骤；`bootstrap/definitions.js` 兼容再导出 |
+| 根解析统一 | `packages/sdk/src/scopes/root.js` | `providerRootFor`；global / project / session 策略与初始化共用 |
+| Runner 扩展 | `packages/sdk/src/bootstrap/runner.js` | `ensure(..., { retry, refresh })`；`cancel(providerId, root?)`；根部摘要带 `mode` / `updatedAt` |
+| 生命周期服务 | `packages/sdk/src/lifecycle/service.js` | `plan / init / status / retry / cancel`；按 Provider 解析 root；显式操作先校验；阶段 1 顺序执行；不做持久化 |
+| 命令面 | `packages/sdk/src/commands.js` + 根 `index.js` | `/enhance init|status|retry|cancel|help`；`ctx.inject(['commands'])` 可选注册；根 `index.js` 调用 `registerCommands(ctx, hub)` |
+| Hub | `packages/sdk/src/hub.js` | `initProject / retryProjectInit / projectInitStatus / cancelProjectInit`；**未指定 provider 子集**的 init/retry 完成后调用一次 `activateAgent(agent)` 预热（显式子集不预热） |
+| 导出 | `packages/sdk/index.js`、`packages/sdk/package.json` | `defineToolLifecycle`、`createLifecycleService`、`toolLifecycles`、`toolLifecycleOf`、`providerRootFor`、`registerCommands` 等；子路径 `./lifecycle`、`./lifecycle/contract`、`./lifecycle/tools`、`./commands` |
+| 测试 | `packages/sdk/test/lifecycle.test.mjs`（17 项）+ `hub.test.mjs` 新增 2 项 | 全量 `pnpm run check`：67 项通过 + `scripts/check.mjs` OK |
+
+与设计稿的阶段 1 偏差（有意为之，阶段 2 补）：
+
+- **顺序执行**：`init` 按 Provider 顺序等待。原因是没有共享 HostToolManager 时，Serena 与
+  Sidegraph 并发缺 `uv` 会同时弹两张相同的授权卡；`--refresh` 也顺序执行。
+- **probe / revision / pins 已声明但尚未驱动 ready**：阶段 1 的「已就绪跳过」依据进程内
+  runner 记录；重启后没有记录的项目显示「未初始化」，运行 `/enhance init` 会重新执行
+  （现有配方幂等）。阶段 2 用 ledger + probe 收口。
+- **没有 ledger、`state.setups` / HTTP `/init`、没有 UI 改动**：设置页仍是逐 Provider 的旧
+  卡片；`/enhance` 是目前唯一的多工具入口。
+- **没有共享工具单飞与车道**：并发 / 跳过等路径下「同一工具只问一次」属于阶段 2。
+- **runner 的刷新失败语义仍是旧的**：显式 `--refresh` 失败会把记录变为 `failed`；「刷新失败
+  保持 ready + warning」是阶段 2 的修改。
+
+沙盒真实环境验证（enhance，3101；CodeGraph / Serena / Sidegraph 已开启，工作区 `…/projB`）：
+
+- 会话里发送 `/enhance help`、`/enhance init`、`/enhance status`、再次 `/enhance init`、
+  `/enhance init serena --refresh`，均由 UI 正确渲染：第一次 init 顺序完成 3 个 Provider，
+  文本为「共 3 个功能：3 个已就绪」；再次 init 三项均显示「已就绪（本次跳过）」；`status`
+  显示「全部已就绪」；`--refresh` 显示「Serena 已就绪（已刷新）」。
+- init 完成后默认激活路径预热成功：`state` 中 codegraph `ready`（1 工具）、serena `ready`
+  （22 工具）、sidegraph `ready`（27 工具）；`--refresh` 期间 Serena MCP 仍为 `ready`。
+- 顺序执行可见：第一次 init 轮询到 codegraph `ready`、serena `running`、sidegraph 尚无记录。
+
+尚未真实验证（留到后续）：
+
+- 命令处理器里缺工具时 `userQuestions.ask` 弹授权卡（V1，见第 7 节）；
+- `/enhance cancel`、`/enhance retry` 的真实点击路径（单测覆盖）；英文界面；
+- `init` 等待期间用户切走 / 取消命令调用（V4）。

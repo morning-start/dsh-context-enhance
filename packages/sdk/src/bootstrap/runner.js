@@ -21,6 +21,7 @@ import { createExec, formatCommand, whichSync } from './shell.js'
 const MAX_LOG_CHARS = 4096
 const MAX_VIEW_LOG_CHARS = 2000
 const FINAL_STATES = new Set(['ready', 'failed', 'needs-install', 'skipped'])
+const ACTIVE_STATES = new Set(['checking', 'asking', 'running'])
 const VIEW_PRIORITY = { asking: 0, failed: 1, 'needs-install': 2, running: 3, checking: 4, skipped: 5, ready: 6 }
 
 export function messageOf(error) {
@@ -264,7 +265,7 @@ export function createBootstrap(options = {}) {
     }
   }
 
-  function startTask(provider, root, agent) {
+  function startTask(provider, root, agent, mode = 'init') {
     const key = `${provider.id}\0${rootKey(root)}`
     const previous = records.get(key)
     if (previous !== undefined) {
@@ -283,6 +284,7 @@ export function createBootstrap(options = {}) {
       message: null,
       command: null,
       log: '',
+      mode,
       startedAt,
       finishedAt: null,
       updatedAt: startedAt,
@@ -317,16 +319,24 @@ export function createBootstrap(options = {}) {
    * Ensure the initialization for `provider + root` has started (or reuse the
    * ready/running one) and return its gate. Fire-and-forget: the returned
    * `settled` promise never rejects.
+   *
+   * Optional explicit-intent flags (used by `/enhance init`, not by the lazy
+   * activation path):
+   *   retry    restart a task that ended failed / needs-install / skipped
+   *   refresh  re-run even when the project is already ready (ignores refreshMs)
+   * Active tasks (checking / asking / running) are always joined, never
+   * restarted, so two callers can never run the same provider + root twice.
    */
-  function ensure(provider, root, agent) {
+  function ensure(provider, root, agent, options = {}) {
     if (disposed || provider === null || typeof provider !== 'object') return undefined
     const definition = definitionFor(definitions, provider.bootstrap)
     if (definition === undefined || typeof root !== 'string' || root === '') return undefined
+    const opts = options !== null && typeof options === 'object' ? options : {}
     const absoluteRoot = resolve(root)
     const key = `${provider.id}\0${rootKey(absoluteRoot)}`
     let record = records.get(key)
     if (record === undefined) {
-      record = startTask(provider, absoluteRoot, agent)
+      record = startTask(provider, absoluteRoot, agent, opts.refresh === true ? 'refresh' : 'init')
       return gateFor(definition, record)
     }
     if (agent !== undefined && agent !== null) record.lastAgent = agent
@@ -335,10 +345,18 @@ export function createBootstrap(options = {}) {
       return gateFor(definition, record)
     }
     if (record.state === 'ready') {
+      if (opts.refresh === true) {
+        record = startTask(provider, absoluteRoot, agent ?? record.lastAgent, 'refresh')
+        return gateFor(definition, record)
+      }
       const limit = typeof definition.refreshMs === 'number' ? definition.refreshMs : refreshMs
       if (limit > 0 && now() - (record.finishedAt ?? 0) >= limit) {
-        record = startTask(provider, absoluteRoot, agent ?? record.lastAgent)
+        record = startTask(provider, absoluteRoot, agent ?? record.lastAgent, 'refresh')
       }
+      return gateFor(definition, record)
+    }
+    if (!ACTIVE_STATES.has(record.state) && (opts.retry === true || opts.refresh === true)) {
+      record = startTask(provider, absoluteRoot, agent ?? record.lastAgent, opts.refresh === true ? 'refresh' : 'init')
     }
     return gateFor(definition, record)
   }
@@ -356,10 +374,16 @@ export function createBootstrap(options = {}) {
     }
   }
 
-  /** Abort the tasks of one provider (switch turned off). */
-  function cancel(providerId) {
+  /**
+   * Abort the tasks of one provider. With a root, only that project's task is
+   * aborted (the settings card / `/enhance cancel` per project); without one,
+   * every root of the provider (switch turned off).
+   */
+  function cancel(providerId, root) {
+    const onlyKey = typeof root === 'string' && root !== '' ? `${providerId}\0${rootKey(root)}` : undefined
     for (const [key, record] of [...records.entries()]) {
       if (record.providerId !== providerId) continue
+      if (onlyKey !== undefined && key !== onlyKey) continue
       try { record.controller.abort() } catch { /* ignore */ }
       records.delete(key)
     }
@@ -391,6 +415,7 @@ export function createBootstrap(options = {}) {
       .map(record => ({
         root: record.root, state: record.state, step: record.step,
         message: record.message, command: record.command,
+        mode: record.mode, updatedAt: record.updatedAt,
       }))
   }
 

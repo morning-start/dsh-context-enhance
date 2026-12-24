@@ -101,10 +101,15 @@ questions })` 发起，与 `ask_user_question` 使用同一套界面与回答结
 |---|---|
 | `packages/sdk/src/bootstrap/shell.js` | PATH 查找（`whichSync`，支持额外目录与 Windows PATHEXT）、`createExec`（固定 argv、Windows `.cmd` 包装、进程树超时/中止、输出截断、stdin 关闭） |
 | `packages/sdk/src/bootstrap/questions.js` | `buildInstallQuestion` / `askInstallChoice`：构造原生问题（含命令代码块与四个选项），把 label 映射为动作；无服务/失败时返回 `manual` |
-| `packages/sdk/src/bootstrap/definitions.js` | 三个 Provider 的 `run(ctx)` 定义、`ensureGitignoreEntry`、`REFRESH_MS`、`GRAPHIFY_VERSION` |
+| `packages/sdk/src/lifecycle/contract.js` | `defineToolLifecycle`：每个工具只实现自己有的阶段（`machine?` / `project?` 可选分组），加载时校验 |
+| `packages/sdk/src/lifecycle/tools/*.js` | CodeGraph / Serena / Sidegraph 的 `project.probe` + `project.setup` 实现（Context Mode 只声明机器前置）；共用步骤在 `shared.js`，`REFRESH_MS` / `GRAPHIFY_VERSION` / `ensureGitignoreEntry` 从这里再导出 |
+| `packages/sdk/src/lifecycle/service.js` | `/enhance` 后端的项目初始化服务：只挑已开启且有 `project` 阶段的工具、按 Provider 解析 root、init/status/retry/cancel |
+| `packages/sdk/src/commands.js` | `/enhance init|status|retry|cancel|help` 的注册、解析与文本摘要（`ctx.inject(['commands'])` 可选注册） |
+| `packages/sdk/src/bootstrap/definitions.js` | 兼容再导出（旧名字指向同一批 lifecycle 对象） |
 | `packages/sdk/src/bootstrap/runner.js` | 单飞状态机、步骤日志、提问包装与「总是允许」、共享 bin 目录、`ensure/view/roots/retryProvider/cancel/shutdown` |
 | `packages/sdk/src/bootstrap/index.js` | 导出入口 |
-| `packages/sdk/src/scopes/global.js` | CodeGraph：根解析（git 根）、门控（ready 后才 `startInstance`）、`primaryAgent`、关闭时 `cancelBootstrap` |
+| `packages/sdk/src/scopes/global.js` | CodeGraph：门控（ready 后才 `startInstance`）、`primaryAgent`、关闭时 `cancelBootstrap`；根解析改用 `scopes/root.js` 的 `providerRootFor` |
+| `packages/sdk/src/scopes/root.js` | 策略与初始化的共用根解析：全局用 git 根、项目按 `projectRoot` 标记、会话用 cwd |
 | `packages/sdk/src/scopes/project.js` | 项目实例拆成 `ensureInstanceFor`（不注册）与 `startInstance`（门控后注册）；`ensureBootstrapFor` 在每次绑定时触发；`view` 对未启动实例报 `waiting`；关闭时取消 |
 | `packages/sdk/src/hub.js` | 新选项 `bootstrap`；`host.ensureBootstrap/cancelBootstrap/bootstrapView`；`state.providers[].bootstrap`；`retry()` 先重跑非 ready 的初始化再走策略重试；`shutdown()` 释放 |
 | `packages/sdk/src/catalog.js` | 校验 `provider.json` 的 `bootstrap` 必须是已知定义之一 |

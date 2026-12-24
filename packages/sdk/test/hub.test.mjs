@@ -1215,3 +1215,76 @@ test('auto-init: a missing tool surfaces the install command on the card (needs-
     rmSync(rootA, { recursive: true, force: true })
   }
 })
+
+// ------------------------------------------------------------ project init
+
+test('project init: initProject initializes every enabled tool for the session project, then preheats the MCP; an explicit subset does not preheat', async () => {
+  const rootA = makeProject()
+  const bins = new Set(['codegraph'])
+  const calls = []
+  const bootstrap = createBootstrap({
+    exec: async spec => {
+      calls.push(spec)
+      if (spec.command === 'codegraph' && spec.args[0] === 'init') {
+        mkdirSync(join(spec.cwd, '.codegraph'), { recursive: true })
+      }
+      return { ok: true, code: 0 }
+    },
+    which: command => (bins.has(command) ? `/fake/bin/${command}` : undefined),
+    warn: () => {},
+  })
+  const env = createEnv({ bootstrap })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('codegraph', true)
+    const a = env.addAgent('a', rootA)
+    assert.equal(env.registered.size, 0, 'enabling and opening a session do not start anything')
+
+    const status = env.hub.projectInitStatus({ agent: a })
+    assert.deepEqual(status.results.map(entry => [entry.providerId, entry.state]), [['codegraph', 'pending']])
+    assert.equal(calls.length, 0, 'status is read-only')
+
+    const result = await env.hub.initProject({ agent: a })
+    assert.deepEqual(result.results.map(entry => [entry.providerId, entry.state]), [['codegraph', 'ready']])
+    assert.ok(samePath(result.results[0].root, rootA))
+    assert.ok(calls.some(spec => spec.command === 'codegraph' && spec.args[0] === 'init'), 'the explicit init ran the recipe')
+    assert.equal(env.registered.size, 1, 'the invoking session was preheated through the normal activation path')
+    assert.ok(env.registered.has('codegraph'))
+    assert.equal(env.hub.projectInitStatus({ agent: a }).results[0].state, 'ready')
+  } finally {
+    await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
+  }
+})
+
+test('project init: an explicit provider subset does not preheat unrelated enabled providers', async () => {
+  const rootA = makeProject()
+  const bins = new Set(['codegraph'])
+  const bootstrap = createBootstrap({
+    exec: async spec => {
+      if (spec.command === 'codegraph' && spec.args[0] === 'init') mkdirSync(join(spec.cwd, '.codegraph'), { recursive: true })
+      return { ok: true, code: 0 }
+    },
+    which: command => (bins.has(command) ? `/fake/bin/${command}` : undefined),
+    warn: () => {},
+  })
+  const env = createEnv({ bootstrap })
+  try {
+    env.hub.start()
+    await env.hub.reconcile()
+    await env.hub.setEnabled('codegraph', true)
+    await env.hub.setEnabled('serena', true)
+    const a = env.addAgent('a', rootA)
+    const result = await env.hub.initProject({ agent: a, providerIds: ['codegraph'] })
+    assert.deepEqual(result.results.map(entry => entry.providerId), ['codegraph'])
+    assert.equal(result.results[0].state, 'ready')
+    assert.equal(env.registered.size, 0, 'no preheat and no MCP start for an explicit subset')
+    // Serena was not targeted; the lifecycle service only touched codegraph.
+    const serena = env.hub.projectInitStatus({ agent: a, providerIds: ['serena'] }).results[0]
+    assert.equal(serena.state, 'pending')
+  } finally {
+    await env.dispose()
+    rmSync(rootA, { recursive: true, force: true })
+  }
+})

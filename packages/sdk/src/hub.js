@@ -22,6 +22,7 @@ import { DEFAULT_IDLE_TTL_MS, buildMcpEntry, messageOf, readSessionId } from './
 import { categoryView, riskView } from './taxonomy.js'
 import { getToolPipeline } from './pipelines/index.js'
 import { runContextModeHook } from './pipelines/context-mode-hooks.js'
+import { createLifecycleService } from './lifecycle/service.js'
 import { randomUUID } from 'node:crypto'
 
 export const ROW_ID = 'dsh-context-enhance'
@@ -454,6 +455,50 @@ export function createHub({
     strategies.set(definition.id, strategy)
   }
 
+  /**
+   * Project initialization service. `bootstrap` is undefined in unit tests and
+   * older hosts that do not support initialization; `/enhance` then reports
+   * INIT_UNAVAILABLE instead of registering a second task runner.
+   */
+  const projectInit = hasBootstrap
+    ? createLifecycleService({
+      ctx,
+      providers,
+      bootstrap,
+      isEnabled: enabledOf,
+      warn,
+    })
+    : undefined
+
+  function requireProjectInit() {
+    if (projectInit === undefined) {
+      throw new HubError('INIT_UNAVAILABLE', '当前宿主没有可用的初始化服务', 503)
+    }
+    return projectInit
+  }
+
+  /**
+   * Run one project-init operation, then warm the invoking session once with
+   * the normal activation path. Only a full "all enabled tools" run preheats:
+   * an explicit provider subset must not start unrelated providers.
+   */
+  async function runProjectInit(method, options) {
+    const service = requireProjectInit()
+    const result = await service[method](options ?? {})
+    const explicit = Array.isArray(options?.providerIds) && options.providerIds.length > 0
+    if (method === 'init' || method === 'retry') {
+      if (!explicit && options?.agent && !closed) {
+        try { activateAgent(options.agent) } catch (error) { warn(`[context-enhance] preheat failed: ${messageOf(error)}`) }
+      }
+    }
+    return result
+  }
+
+  host.initProject = options => runProjectInit('init', options)
+  host.retryProjectInit = options => runProjectInit('retry', options)
+  host.projectInitStatus = options => requireProjectInit().status(options ?? {})
+  host.cancelProjectInit = options => requireProjectInit().cancel(options ?? {})
+
   function strategyFor(provider) {
     return strategies.get(provider.scope)
   }
@@ -740,5 +785,16 @@ export function createHub({
     void reconcile()
   }
 
-  return { start, reconcile, state, setEnabled, retry, setLimits }
+  return {
+    start,
+    reconcile,
+    state,
+    setEnabled,
+    retry,
+    setLimits,
+    initProject: host.initProject,
+    retryProjectInit: host.retryProjectInit,
+    projectInitStatus: host.projectInitStatus,
+    cancelProjectInit: host.cancelProjectInit,
+  }
 }

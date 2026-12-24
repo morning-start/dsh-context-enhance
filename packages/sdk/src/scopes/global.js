@@ -10,7 +10,8 @@
  */
 import { buildSkillRegistration } from '../skills.js'
 import { HubError } from '../errors.js'
-import { fallbackServerName, loc, messageOf, readSessionCwd, resolveGitRoot, summarizeStatus } from './shared.js'
+import { fallbackServerName, loc, messageOf, readSessionCwd, summarizeStatus } from './shared.js'
+import { providerRootFor } from './root.js'
 
 export const globalScopeId = 'global'
 
@@ -155,11 +156,11 @@ export function createGlobalScope({ host, providers }) {
     }
   }
 
-  /** The project a session's workspace belongs to (nearest git root, else the cwd). */
-  function bootstrapRootFor(agent) {
+  /** The project a session's workspace belongs to, by the shared per-provider rule. */
+  function bootstrapRootFor(provider, agent) {
     const cwd = readSessionCwd(ctx, agent)
     if (cwd === undefined) return undefined
-    try { return resolveGitRoot(cwd) } catch { return undefined }
+    try { return providerRootFor(provider, cwd) } catch { return undefined }
   }
 
   /** First use: start the single global instance (or reuse the external one) and count this session. */
@@ -185,7 +186,7 @@ export function createGlobalScope({ host, providers }) {
     const gate = host.ensureBootstrap === undefined || typeof provider.bootstrap !== 'string'
       ? undefined
       : (() => {
-        const root = agent === undefined ? undefined : bootstrapRootFor(agent)
+        const root = agent === undefined ? undefined : bootstrapRootFor(provider, agent)
         return root === undefined ? undefined : host.ensureBootstrap(provider, root, agent)
       })()
     const waitingForIndex = gate !== undefined

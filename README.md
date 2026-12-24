@@ -52,10 +52,14 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
   或图谱的 Provider（CodeGraph、Sidegraph）等初始化 `ready` 后才注册 MCP，Serena 立即启动并在
   后台预热索引。缺少系统级工具（`codegraph` CLI、`uv`、Graphify 引擎）时通过 DSH 原生提问卡片
   **展示安装命令**，由用户选「让 Agent 安装」或「我自己安装」（可记住"总是让 Agent 安装"）；
-  卡片显示初始化状态、需要执行的命令、日志与重试 / 我已安装重新检查。显式的项目初始化入口
-  （`/enhance init`，一次初始化当前项目所有已开启功能）与五层生命周期的设计见
-  [docs/LIFECYCLE.md](docs/LIFECYCLE.md)（**设计稿，尚未实现**）。详见
+  卡片显示初始化状态、需要执行的命令、日志与重试 / 我已安装重新检查。详见
   [docs/AUTO_INIT.md](docs/AUTO_INIT.md)。
+- **一次性项目初始化（`/enhance`）**：会话里输入 `/enhance init`（可跟 Provider 名与
+  `--refresh`）会初始化当前项目里所有已开启且支持项目初始化的功能，并汇总逐项结果；已就绪的
+  跳过并标出「本次跳过」，失败 / 待装 / 跳过项会被显式重试。还有 `/enhance status|retry|cancel|help`。
+  初始化完成后对发起会话走一次正常激活以预热 MCP。每个工具通过 `defineToolLifecycle` 只实现
+  自己有的生命周期阶段（机器前置 / 项目阶段都可缺省，例如 Context Mode 没有项目阶段）；
+  设计、边界与实测见 [docs/LIFECYCLE.md](docs/LIFECYCLE.md)（阶段 1 已实现）。
 - **全局只保留一个**：任意会话的首次回合启动唯一全局实例，所有会话共享；按使用它的会话计数，
   最后一个使用者释放后 5 分钟停止（下次使用再启动）。技能保持注册到全局层，开销可忽略。
 - **项目级按会话工作目录启动**：监听 `agent/created` / `agent/disposed`、`agent/inbox/claimed`，
@@ -152,6 +156,11 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 7. **关闭开关**：该 Provider 的实例、技能、工具过滤立即撤销（会话内的旧技能文本随历史保留，
    直到下一轮或压缩）。若 MCP 报错，修正后点「重试连接」，项目级 / 会话级会为所有在线会话
    重建实例。
+8. **一次性初始化（`/enhance init`）**：在会话里运行 `/enhance init`，会把当前会话项目根下
+   所有已开启且支持项目初始化的功能（CodeGraph / Serena / Sidegraph）初始化一次并汇总；
+   已就绪的跳过，`--refresh` 强制重跑。`/enhance status` 只读查看，`/enhance retry` 重试
+   未就绪项，`/enhance cancel` 取消进行中的任务，`/enhance help` 列出用法。它只处理当前会话
+   对应的项目根，不替代设置页的逐项重试与连接管理；Context Mode 会显示「无需项目初始化」。
 
 配置里只需要 `enabled`（一般由设置页保存，不需要手写）：
 
@@ -255,15 +264,20 @@ packages/sdk/                      @morning-start/dsh-context-enhance-sdk（work
   src/scopes/project.js            项目级策略：项目根实例池、会话绑定、工具/技能隔离、哈希实例名
   src/scopes/session.js            会话级策略：每个 live 会话独立实例、随会话停止、cwd 变更重建
   src/scopes/shared.js             策略共用工具：MCP 条目构建、状态归一化、中英文案
+  src/scopes/root.js               按 Provider 的根解析规则（策略与项目初始化共用）
+  src/lifecycle/contract.js        defineToolLifecycle：每个工具只实现自己有的阶段（machine / project 可选）+ 校验
+  src/lifecycle/tools/*.js         各工具自己的生命周期实现、共用步骤与注册表（codegraph / serena / sidegraph / context-mode）
+  src/lifecycle/service.js         项目初始化服务：plan / init / status / retry / cancel
+  src/commands.js                  /enhance 命令的注册、解析与文本摘要
   src/pipelines/index.js           工具管线适配器注册表
   src/pipelines/context-mode.js    Context Mode 的 pre/post/result 适配器（DSH 事件 → ctx_* 行为）
-  src/bootstrap/definitions.js     CodeGraph / Serena / Sidegraph 的自动初始化定义
-  src/bootstrap/runner.js          单飞状态机、问题封装、共享 bin 目录、重试 / 取消
+  src/bootstrap/definitions.js     兼容再导出（真实配方已搬到 src/lifecycle/tools/）
+  src/bootstrap/runner.js          单飞状态机、问题封装、共享 bin 目录、重试 / 取消 / retry·refresh 选项
   src/bootstrap/questions.js       原生 userQuestions 安装授权问题（含命令与四个选项）
   src/bootstrap/shell.js           PATH 查找与固定 argv 的进程执行（超时、中止、输出截断）
   src/taxonomy.js                  category / risk 的中英标签
   src/http.js                      /api/context-enhance/state（GET）、/toggle、/retry、/limits（POST，需登录）
-  test/*.test.mjs                  node --test 单元测试（48 项）
+  test/*.test.mjs                  node --test 单元测试（67 项）
 ```
 
 - **配置**：`Config = Schema.object({ enabled: dict(boolean) })`，`.volatile()` 由 `dsh-settings`
@@ -363,6 +377,12 @@ packages/sdk/                      @morning-start/dsh-context-enhance-sdk（work
   [docs/AUTO_INIT.md](docs/AUTO_INIT.md)。Context Mode 通过
   `npx --yes context-mode@2.2.24` 运行（缓存由 npm 管理），不写入全局 npm；索引目录仍是
   上游自己的 `~/.context-mode`，无需额外初始化。
+- **`/enhance init`（阶段 1）的边界**：初始化状态记录在本次宿主进程内（无 ledger）；宿主
+  重启后 `/enhance status` 对尚无记录的项目显示「未初始化」，`/enhance init` 会按幂等配方
+  重新执行。当前按 Provider 顺序执行；共享主机工具（uv / graphify / codegraph CLI）还没有
+  单飞去重与并发车道，`--refresh` 失败仍沿用 runner 的旧语义（把该项目记为失败）。按 root 的
+  持久化状态、设置页的 root 级按钮与英文界面属于后续阶段，见
+  [docs/LIFECYCLE.md](docs/LIFECYCLE.md) 第 8 节。
 - **同名外部 MCP 复用**只适用于全局 Provider（如 CodeGraph）：本插件无法停掉外部服务；关闭开关
   只撤销自己的技能。外部服务被禁用/删除时，下一次对账会自动改注册/启动自己的同名服务（首选
   名被占用则用 `<name>-enhance`）。如果外部同名独立行尚未产出任何工具（连接中/失败），工具
@@ -567,6 +587,24 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 - 尚未发布：根包 0.2.0 已在 npm 上；下一次发版需把根包与 SDK 一起升到同一新版本（例如
   `0.3.0`），并在 npm 上为 `@morning-start/dsh-context-enhance-sdk` 单独配置 Trusted
   Publisher（当前只配了根包）或提供 `NPM_TOKEN` secret。真实的双包 OIDC 发布未验证。
+
+### 项目初始化入口 `/enhance`（阶段 1，2026-12-24，沙盒真实验收）
+
+- 在 `enhance` 沙盒（3101）里启用 CodeGraph / Serena / Sidegraph，打开会话 `lazy reuse probe`
+  （工作区 `…/enhance/workspace/projB`），在输入框发送命令：
+  - `/enhance help` 正常渲染用法；`/enhance init` 顺序完成 3 个 Provider，结果
+    「共 3 个功能：3 个已就绪」；`/enhance status` 显示「全部已就绪」；再次 `/enhance init`
+    三项均为「已就绪（本次跳过）」；`/enhance init serena --refresh` 显示「Serena 已就绪（已刷新）」。
+  - init 完成后自动激活预热：MCP 状态 codegraph `ready`（1 工具）、serena `ready`（22 工具）、
+    sidegraph `ready`（27 工具）；`--refresh` 期间 Serena MCP 保持 `ready`。
+  - 第一次 init 轮询到 codegraph `ready` → serena `running` → 三者 `ready`，确认当前是按
+    Provider 顺序执行（阶段 2 再引入共享工具与并发车道）。
+- 单测：`packages/sdk/test/lifecycle.test.mjs`（契约校验、每 Provider root、init/status/retry/
+  cancel/refresh、并发加入、命令解析与格式化等 17 项）+ `hub.test.mjs` 的 2 项 initProject
+  用例；全量 67 项通过。
+- 未实测：命令处理器里缺工具时的授权卡（沙盒工具已装齐）、`/enhance cancel` 与 `/enhance retry`
+  的真实点击、英文界面。阶段 1 不持久化初始化状态：重启后 `/enhance status` 对无记录的项目
+  显示「未初始化」，`/enhance init` 重新校验（配方幂等）。
 
 ## 许可
 

@@ -8,10 +8,9 @@
  * own agent scope and can only see its own project's MCP tools.
  */
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
 import { buildSkillRegistration } from '../skills.js'
-import { canonicalDir, loc, MAX_INSTANCE_NAME, messageOf, readSessionCwd, summarizeStatus } from './shared.js'
+import { loc, MAX_INSTANCE_NAME, messageOf, readSessionCwd, summarizeStatus } from './shared.js'
+import { resolveProjectRoot } from './root.js'
 
 export const projectScopeId = 'project'
 
@@ -40,31 +39,6 @@ export function normalizeProjectManifest(manifest, id) {
     throw new Error(`provider "${id}" projectRoot must be "cwd", "git" or "serena"`)
   }
   return { projectRoot }
-}
-
-/** Walk up from `start` until a directory containing any marker exists. */
-function findMarkerDir(start, markers) {
-  let current = start
-  for (;;) {
-    for (const marker of markers) {
-      if (existsSync(join(current, marker))) return current
-    }
-    const parent = dirname(current)
-    if (parent === current) return undefined
-    current = parent
-  }
-}
-
-function resolveProjectRoot(provider, cwd) {
-  const base = canonicalDir(cwd)
-  if (provider.projectRoot === 'serena') {
-    const found = findMarkerDir(base, [join('.serena', 'project.yml'), '.git'])
-    if (found !== undefined) return canonicalDir(found)
-  } else if (provider.projectRoot === 'git') {
-    const found = findMarkerDir(base, ['.git'])
-    if (found !== undefined) return canonicalDir(found)
-  }
-  return base
 }
 
 function poolKey(root) {
