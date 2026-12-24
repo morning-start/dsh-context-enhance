@@ -1061,7 +1061,7 @@ test('context-mode journals user prompts, injects the SessionStart notice once, 
 
 test('auto-init: a gated project provider starts its MCP only after bootstrap ready; state exposes bootstrap and retry does not re-run a ready init', async () => {
   const rootA = makeProject()
-  const bins = new Set(['uv', 'uvx'])
+  const bins = new Set(['uv', 'uvx', 'git'])
   const calls = []
   const exec = async spec => {
     calls.push(spec)
@@ -1188,7 +1188,7 @@ test('auto-init: the global CodeGraph MCP waits for the project index and state 
 
 test('auto-init: a missing tool surfaces the install command on the card (needs-install) and no MCP starts', async () => {
   const rootA = makeProject()
-  const bins = new Set(['uv', 'uvx'])
+  const bins = new Set(['uv', 'uvx', 'git'])
   const calls = []
   const bootstrap = createBootstrap({
     exec: async spec => { calls.push(spec); return { ok: true, code: 0 } },

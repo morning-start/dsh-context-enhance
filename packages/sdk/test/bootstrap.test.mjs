@@ -35,7 +35,7 @@ function makeRoot() {
  */
 function makeWorld({ installed = [], exec: custom } = {}) {
   const world = {
-    bins: new Set(installed),
+    bins: new Set([...installed, 'git']),
     calls: [],
     which: command => (world.bins.has(command) ? join('/fake/bin', command) : undefined),
     exec: async spec => {
@@ -282,7 +282,7 @@ test('sidegraph: "always let the Agent install" remembers consent and does not a
   }
 })
 
-test('sidegraph: when uv is missing as well, the uv question comes second, the Agent installs uv first and then graphify', async () => {
+test('sidegraph: when uv is missing as well, the uv question comes first (graphify requires uv), the Agent installs uv then graphify', async () => {
   const root = makeRoot()
   const world = makeWorld({ installed: [], exec: toolchainEffects })
   const asker = makeAsker(['让 Agent 安装', '让 Agent 安装'])
@@ -291,8 +291,9 @@ test('sidegraph: when uv is missing as well, the uv question comes second, the A
     const gate = bootstrap.ensure(sidegraph, root, AGENT)
     assert.equal(await gate.settled, 'ready')
     assert.equal(asker.asked.length, 2)
-    assert.match(asker.asked[1].questions[0].question, /uv 工具运行器/)
-    assert.match(asker.asked[1].questions[0].detail, /astral\.sh\/uv\/install/)
+    assert.match(asker.asked[0].questions[0].question, /uv 工具运行器/)
+    assert.match(asker.asked[0].questions[0].detail, /astral\.sh\/uv\/install/)
+    assert.match(asker.asked[1].questions[0].question, /Graphify 引擎/)
     const commands = commandsOf(world)
     assert.match(commands[0], /astral\.sh\/uv\/install/)
     const uvInstallIndex = commands.indexOf(`uv tool install graphifyy==${GRAPHIFY_VERSION}`)
@@ -301,6 +302,32 @@ test('sidegraph: when uv is missing as well, the uv question comes second, the A
     assert.ok(uvInstallIndex > 0)
     assert.ok(updateIndex > uvInstallIndex)
     assert.ok(initIndex > updateIndex)
+  } finally {
+    bootstrap.shutdown()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('host tools: Serena and Sidegraph initialised together share one uv question and one uv install', async () => {
+  const root = makeRoot()
+  const world = makeWorld({ installed: [], exec: toolchainEffects })
+  const asker = makeAsker(['让 Agent 安装', '让 Agent 安装'])
+  const bootstrap = makeBootstrap(world, asker)
+  try {
+    const a = bootstrap.ensure(serena, root, AGENT)
+    const b = bootstrap.ensure(sidegraph, root, AGENT)
+    const [ra, rb] = await Promise.all([a.settled, b.settled])
+    assert.equal(ra, 'ready')
+    assert.equal(rb, 'ready')
+    assert.equal(asker.asked.length, 2, 'one uv question shared by both, then one graphify question')
+    assert.match(asker.asked[0].questions[0].question, /uv 工具运行器/)
+    assert.match(asker.asked[1].questions[0].question, /Graphify 引擎/)
+    const commands = commandsOf(world)
+    assert.equal(commands.filter(command => /astral\.sh\/uv/.test(command)).length, 1, 'uv is installed once')
+    assert.equal(commands.filter(command => command === `uv tool install graphifyy==${GRAPHIFY_VERSION}`).length, 1)
+    assert.ok(existsSync(join(root, '.serena', 'project.yml')))
+    assert.ok(existsSync(join(root, '.sidegraph')))
+    assert.ok(existsSync(join(root, 'graphify-out', 'graph.json')))
   } finally {
     bootstrap.shutdown()
     rmSync(root, { recursive: true, force: true })

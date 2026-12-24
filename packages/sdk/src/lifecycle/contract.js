@@ -135,3 +135,59 @@ export function defineToolLifecycle(spec) {
 
   return Object.freeze(normalized)
 }
+
+/**
+ * Declare one machine-level tool (a host prerequisite such as uv, a CLI or a
+ * runtime). A host tool implements only its own part:
+ *
+ *   probe(ctx)          read-only check; boolean | { ok, detail? }
+ *   command(ctx)        the fixed command shown in the question / on failure
+ *   question(ctx)       consent card copy ({ header, question, detail }); the
+ *                       four options and "remember" are added by the manager
+ *   install(ctx)        run only after consent (or a remembered "always")
+ *   afterInstall(ctx)   optional: add discovered bin dirs with ctx.addPath
+ *   requires            other host tool ids that must be available first
+ *   managed: false      check only, never ask/install (git, node, npx)
+ *
+ * All state (single-flight, serial install lane, waiter refcounts, PATH
+ * overlay, cancellation, logging) is owned by HostToolManager.
+ */
+export function defineHostTool(spec) {
+  if (!isPlainObject(spec)) throw new TypeError('defineHostTool expects an object')
+  const { id, title, requires, managed, rememberKey, probe, command, question, install, afterInstall } = spec
+  if (typeof id !== 'string' || !ID_PATTERN.test(id)) {
+    throw new TypeError(`host tool id must match ${ID_PATTERN} (got ${JSON.stringify(id)})`)
+  }
+  if (title !== undefined && typeof title !== 'string') throw new TypeError('host tool title must be a string')
+  if (typeof probe !== 'function') throw new TypeError(`host tool "${id}" probe must be a function`)
+  let required = []
+  if (requires !== undefined) {
+    if (!Array.isArray(requires) || requires.some(key => typeof key !== 'string' || key === '')) {
+      throw new TypeError(`host tool "${id}" requires must be an array of non-empty strings`)
+    }
+    required = [...requires]
+  }
+  if (requires?.includes(id)) throw new TypeError(`host tool "${id}" cannot require itself`)
+  if (managed !== undefined && typeof managed !== 'boolean') throw new TypeError(`host tool "${id}" managed must be a boolean`)
+  const isManaged = managed !== false
+  if (isManaged && typeof install !== 'function') throw new TypeError(`host tool "${id}" install must be a function`)
+  if (isManaged && typeof question !== 'function') throw new TypeError(`host tool "${id}" question must be a function`)
+  if (command !== undefined && typeof command !== 'function') throw new TypeError(`host tool "${id}" command must be a function`)
+  if (question !== undefined && typeof question !== 'function') throw new TypeError(`host tool "${id}" question must be a function`)
+  if (afterInstall !== undefined && typeof afterInstall !== 'function') throw new TypeError(`host tool "${id}" afterInstall must be a function`)
+  if (rememberKey !== undefined && (typeof rememberKey !== 'string' || rememberKey === '')) {
+    throw new TypeError(`host tool "${id}" rememberKey must be a non-empty string`)
+  }
+  return Object.freeze({
+    id,
+    title: title ?? id,
+    requires: Object.freeze(required),
+    managed: isManaged,
+    rememberKey: rememberKey ?? id,
+    probe,
+    command: command ?? (() => ''),
+    question: question ?? (() => ({})),
+    install: isManaged ? install : undefined,
+    afterInstall,
+  })
+}

@@ -8,7 +8,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineToolLifecycle } from '../contract.js'
-import { REFRESH_MS, SERENA_INDEX_TIMEOUT_MS, ensureUv, failureText, throwIfAborted } from './shared.js'
+import { REFRESH_MS, SERENA_INDEX_TIMEOUT_MS, failureText, throwIfAborted } from './shared.js'
 
 export const serenaLifecycle = defineToolLifecycle({
   id: 'serena',
@@ -23,8 +23,8 @@ export const serenaLifecycle = defineToolLifecycle({
       return { ok: existsSync(join(root, '.serena', 'project.yml')) }
     },
     async setup(ctx) {
-      const uv = await ensureUv(ctx, 'Serena')
-      if (uv.outcome !== undefined) return uv.outcome
+      const uv = await ctx.requireTool('uv', { label: 'Serena', providers: ['Serena'] })
+      if (uv.ok !== true) return { state: uv.state, message: uv.message, command: uv.command }
       const version = ctx.provider?.upstreamVersion ?? '2.1.0'
       const shown = `uvx --from serena-agent==${version} --python 3.13 serena project index .`
       ctx.step('正在建立 Serena 符号索引…')

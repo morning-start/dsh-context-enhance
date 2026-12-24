@@ -17,6 +17,7 @@ import { delimiter, resolve } from 'node:path'
 import { bootstrapDefinitions, REFRESH_MS } from './definitions.js'
 import { askInstallChoice } from './questions.js'
 import { createExec, formatCommand, whichSync } from './shell.js'
+import { createHostToolManager } from '../lifecycle/machine/manager.js'
 
 const MAX_LOG_CHARS = 4096
 const MAX_VIEW_LOG_CHARS = 2000
@@ -84,6 +85,8 @@ export function normalizeExecResult(raw) {
  * @param {(...args: unknown[]) => void} [options.warn]
  * @param {number} [options.refreshMs]
  * @param {object} [options.baseEnv]
+ * @param {object} [options.tools] HostToolManager (defaults to a manager over the
+ *   built-in host tools, sharing this runner's exec/which/questions/consent).
  */
 export function createBootstrap(options = {}) {
   const {
@@ -97,9 +100,23 @@ export function createBootstrap(options = {}) {
     warn = () => {},
     refreshMs = REFRESH_MS,
     baseEnv = process.env,
+    tools: toolsOption,
   } = options
 
   const execImpl = typeof execOption === 'function' ? execOption : createExec().exec
+  /** Machine-level prerequisites (uv, CLIs, runtimes), shared by every recipe. */
+  const hostTools = toolsOption === undefined || toolsOption === null
+    ? createHostToolManager({
+      exec: execImpl,
+      which,
+      getUserQuestions,
+      consentOf,
+      rememberConsent,
+      now,
+      warn,
+      baseEnv,
+    })
+    : toolsOption
   /** `${providerId}\0${rootKey}` -> task record */
   const records = new Map()
   /**
@@ -140,9 +157,19 @@ export function createBootstrap(options = {}) {
     const provider = record.provider
     const root = record.root
     const signal = record.controller.signal
-    const env = normalizeEnv(baseEnv)
-    const extraDirs = [...sharedDirs]
-    if (extraDirs.length > 0) env.PATH = [...extraDirs, env.PATH].filter(Boolean).join(delimiter)
+
+    /** Bin dirs installed by host tools + dirs added by custom recipes, read per call. */
+    function toolDirs() {
+      const fromTools = typeof hostTools.pathDirs === 'function' ? hostTools.pathDirs() : []
+      return [...new Set([...fromTools, ...sharedDirs])]
+    }
+
+    function envNow() {
+      const env = normalizeEnv(baseEnv)
+      const extraDirs = toolDirs()
+      if (extraDirs.length > 0) env.PATH = [...extraDirs, env.PATH].filter(Boolean).join(delimiter)
+      return { env, extraDirs }
+    }
 
     function resolveCommand(command, context) {
       if (typeof which === 'function') return which(command, context)
@@ -161,15 +188,15 @@ export function createBootstrap(options = {}) {
         record.updatedAt = now()
       },
       which(command) {
+        const { env, extraDirs } = envNow()
         return resolveCommand(command, { env, path: env.PATH, extraDirs: [...extraDirs] })
       },
       addPath(dir) {
         if (typeof dir !== 'string' || dir === '') return
         if (!sharedDirs.includes(dir)) sharedDirs.unshift(dir)
-        if (!extraDirs.includes(dir)) extraDirs.unshift(dir)
-        if (!env.PATH.split(delimiter).includes(dir)) env.PATH = `${dir}${delimiter}${env.PATH}`
       },
       async exec(command, args = [], opts = {}) {
+        const { env, extraDirs } = envNow()
         const spec = {
           command,
           args: [...args],
@@ -224,6 +251,20 @@ export function createBootstrap(options = {}) {
       async remember(key) { await safeRemember(key) },
       consent(key) { return safeConsent(key) },
       exists(path) { return existsSync(resolve(root, path)) },
+      /**
+       * Ask the host tool manager for a machine prerequisite. Single-flight and
+       * the serial install lane live there; this task only waits for the shared
+       * result and maps it into the recipe outcome.
+       */
+      async requireTool(key, options = {}) {
+        return await hostTools.acquire(key, {
+          agent: record.lastAgent,
+          signal,
+          label: options?.label,
+          providers: options?.providers,
+          cwd: options?.cwd,
+        })
+      },
       formatCommand,
     }
   }
@@ -425,7 +466,8 @@ export function createBootstrap(options = {}) {
       try { record.controller.abort() } catch { /* ignore */ }
     }
     records.clear()
+    try { hostTools.shutdown?.() } catch { /* ignore */ }
   }
 
-  return { ensure, view, roots, retryProvider, cancel, shutdown }
+  return { ensure, view, roots, retryProvider, cancel, shutdown, tools: hostTools }
 }

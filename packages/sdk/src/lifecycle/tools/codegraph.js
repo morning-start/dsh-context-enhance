@@ -8,11 +8,11 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineToolLifecycle } from '../contract.js'
+import { CODEGRAPH_VERSION } from '../machine/codegraph-cli.js'
 import {
   CODEGRAPH_INIT_TIMEOUT_MS,
   CODEGRAPH_SYNC_TIMEOUT_MS,
   REFRESH_MS,
-  ensureCodegraphCli,
   failureText,
   throwIfAborted,
 } from './shared.js'
@@ -25,13 +25,13 @@ export const codegraphLifecycle = defineToolLifecycle({
     gated: true,
     refreshMs: REFRESH_MS,
     revision: 1,
-    pins: { codegraph: '1.6.7' },
+    pins: { codegraph: CODEGRAPH_VERSION },
     probe({ root }) {
       return { ok: existsSync(join(root, '.codegraph')) }
     },
     async setup(ctx) {
-      const cli = await ensureCodegraphCli(ctx)
-      if (cli.outcome !== undefined) return cli.outcome
+      const cli = await ctx.requireTool('codegraph-cli', { label: 'CodeGraph', providers: ['CodeGraph'] })
+      if (cli.ok !== true) return { state: cli.state, message: cli.message, command: cli.command }
       const indexDir = join(ctx.root, '.codegraph')
       const initialized = ctx.exists(indexDir)
       if (initialized) {
