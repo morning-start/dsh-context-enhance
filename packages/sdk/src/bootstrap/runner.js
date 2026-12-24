@@ -351,6 +351,7 @@ export function createBootstrap(options = {}) {
       root: record.root,
       gated: definition.gated === true,
       get state() { return record.state },
+      get mode() { return record.mode },
       /** Resolves with the terminal state ('ready'|'failed'|'needs-install'|'skipped'|'cancelled'); never rejects. */
       settled: record.promise,
     }
@@ -457,6 +458,7 @@ export function createBootstrap(options = {}) {
         root: record.root, state: record.state, step: record.step,
         message: record.message, command: record.command,
         mode: record.mode, updatedAt: record.updatedAt,
+        log: record.log.length > MAX_VIEW_LOG_CHARS ? record.log.slice(-MAX_VIEW_LOG_CHARS) : record.log,
       }))
   }
 

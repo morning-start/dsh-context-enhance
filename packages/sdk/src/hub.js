@@ -65,6 +65,8 @@ function readRef(value) {
  *   Loading strategies available to this hub. Defaults to the built-ins.
  * @param {object} [options.bootstrap] Provider auto-init service (src/bootstrap).
  *   When omitted (unit tests, older hosts) providers start exactly as before.
+ * @param {object} [options.setupDomain] Domain spec from defineDomain(...), built
+ *   by the host; omitted in tests/older hosts (in-memory ledger only).
  */
 export function createHub({
   ctx,
@@ -77,6 +79,7 @@ export function createHub({
   scopeDefinitions = defaultScopeDefinitions,
   runHook,
   bootstrap,
+  setupDomain,
 }) {
   /** Live agents and the scoped context created for them. */
   const agents = new Map()
@@ -415,11 +418,18 @@ export function createHub({
   // ------------------------------------------------------ provider bootstrap
 
   const hasBootstrap = bootstrap !== undefined && bootstrap !== null
+  /** Project initialization service; created after the strategies below. */
+  let projectInit
 
   /** Trigger (or reuse) the background initialization for one provider + root. */
   host.ensureBootstrap = hasBootstrap && typeof bootstrap.ensure === 'function'
     ? (provider, root, agent) => {
-      try { return bootstrap.ensure(provider, root, agent) } catch (error) {
+      try {
+        if (projectInit !== undefined && typeof projectInit.ensure === 'function') {
+          return projectInit.ensure(provider, root, agent)
+        }
+        return bootstrap.ensure(provider, root, agent)
+      } catch (error) {
         warn(`[context-enhance] bootstrap start failed for ${provider.id}: ${messageOf(error)}`)
         return undefined
       }
@@ -460,12 +470,16 @@ export function createHub({
    * older hosts that do not support initialization; `/enhance` then reports
    * INIT_UNAVAILABLE instead of registering a second task runner.
    */
-  const projectInit = hasBootstrap
+  projectInit = hasBootstrap
     ? createLifecycleService({
       ctx,
       providers,
       bootstrap,
       isEnabled: enabledOf,
+      getStorage: () => {
+        try { return ctx.get('storageDomain') } catch { return undefined }
+      },
+      setupDomain,
       warn,
     })
     : undefined
@@ -494,10 +508,38 @@ export function createHub({
     return result
   }
 
-  host.initProject = options => runProjectInit('init', options)
+  host.initProject = options => (
+    options !== null && typeof options === 'object' && options.wait === false
+      ? requireProjectInit().start(options)
+      : runProjectInit('init', options)
+  )
   host.retryProjectInit = options => runProjectInit('retry', options)
   host.projectInitStatus = options => requireProjectInit().status(options ?? {})
   host.cancelProjectInit = options => requireProjectInit().cancel(options ?? {})
+
+  // storageDomain is an optional host service that may mount after this plugin
+  // becomes active (notably during DSH start-up). Attach it when it appears so
+  // the setup ledger really persists across restarts.
+  if (projectInit !== undefined && typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['storageDomain'], storageCtx => {
+        try {
+          const facility = storageCtx?.storageDomain ?? (typeof storageCtx?.get === 'function' ? storageCtx.get('storageDomain') : undefined)
+          if (facility !== undefined && facility !== null) {
+            void projectInit.attachStorage(facility).catch(error => {
+              warn(`[context-enhance] could not attach setup ledger storage: ${messageOf(error)}`)
+            })
+          } else {
+            warn('[context-enhance] storageDomain service is not available on the injected context')
+          }
+        } catch (error) {
+          warn(`[context-enhance] could not read storageDomain: ${messageOf(error)}`)
+        }
+      })
+    } catch (error) {
+      warn(`[context-enhance] could not inject storageDomain: ${messageOf(error)}`)
+    }
+  }
 
   function strategyFor(provider) {
     return strategies.get(provider.scope)
@@ -600,6 +642,30 @@ export function createHub({
     }
   }
 
+  const SETUP_PRIORITY = { asking: 0, failed: 1, 'needs-install': 2, running: 3, checking: 4, pending: 5, skipped: 6, ready: 7 }
+  const SETUP_RANK_ACTIVE = 3
+
+  /** One line per provider for the card; the per-root details are in `state.setups`. */
+  function setupSummary(providerId, setups) {
+    const entries = setups.filter(entry => entry.providerId === providerId)
+    if (entries.length === 0) return null
+    const rank = entry => (entry.refreshing === true ? SETUP_RANK_ACTIVE : (SETUP_PRIORITY[entry.state] ?? 9))
+    const best = [...entries].sort((a, b) => rank(a) - rank(b))[0]
+    return {
+      state: best.state,
+      step: best.step ?? best.state,
+      message: best.message ?? null,
+      command: best.command ?? null,
+      updatedAt: best.updatedAt ?? null,
+      ...(best.warning ? { warning: best.warning } : {}),
+      ...(best.refreshing === true ? { refreshing: true } : {}),
+      projects: {
+        ready: entries.filter(entry => entry.state === 'ready').length,
+        total: entries.length,
+      },
+    }
+  }
+
   function state() {
     const defaultCwd = process.cwd()
     let list = []
@@ -611,16 +677,24 @@ export function createHub({
       const settings = ctx.get('settings')
       settingsWritable = settings !== undefined && settings !== null && typeof settings.update === 'function'
     } catch { settingsWritable = false }
+    const setups = projectInit !== undefined ? projectInit.setups() : []
+    const toolStates = hasBootstrap && bootstrap.tools !== undefined && typeof bootstrap.tools.states === 'function'
+      ? bootstrap.tools.states()
+      : []
     return {
       rowId: ROW_ID,
       version,
       defaultCwd,
       settingsWritable,
       limits: limitsOf(),
+      storage: projectInit !== undefined && typeof projectInit.storageMode === 'function' ? projectInit.storageMode() : 'memory',
+      setups,
+      tools: toolStates,
       providers: providers.map(provider => ({
         ...providerBase(provider),
         ...strategyFor(provider).view(provider, { byName, tools }),
         bootstrap: enabledOf(provider.id) ? bootstrapView(provider.id) : null,
+        setup: enabledOf(provider.id) ? setupSummary(provider.id, setups) : null,
       })),
       problems: problems.map(problem => ({ id: problem.id, message: problem.message })),
     }
@@ -665,8 +739,24 @@ export function createHub({
       // strategy's retry below re-activates sessions and picks the new gate up.
       let agent
       try { agent = strategyFor(provider).primaryAgent?.(provider) } catch { agent = undefined }
-      try { bootstrap.retryProvider(provider.id, agent) } catch (error) {
-        warn(`[context-enhance] bootstrap retry failed for ${provider.id}: ${messageOf(error)}`)
+      let routed = false
+      if (projectInit !== undefined && typeof provider.bootstrap === 'string') {
+        const roots = projectInit.knownRoots(provider.id)
+        if (roots.length > 0) {
+          routed = true
+          for (const root of roots) {
+            // Start (do not await) the per-root retry; the settings request must
+            // return promptly while setup continues in the background.
+            void projectInit.retry({ agent, root, providerIds: [provider.id] }).catch(error => {
+              warn(`[context-enhance] bootstrap retry failed for ${provider.id}: ${messageOf(error)}`)
+            })
+          }
+        }
+      }
+      if (!routed) {
+        try { bootstrap.retryProvider(provider.id, agent) } catch (error) {
+          warn(`[context-enhance] bootstrap retry failed for ${provider.id}: ${messageOf(error)}`)
+        }
       }
     }
     try {
@@ -718,9 +808,17 @@ export function createHub({
     if (hasBootstrap && typeof bootstrap.shutdown === 'function') {
       try { await bootstrap.shutdown() } catch (error) { warn(`[context-enhance] bootstrap shutdown failed: ${messageOf(error)}`) }
     }
+    if (projectInit !== undefined && typeof projectInit.close === 'function') {
+      try { await projectInit.close() } catch (error) { warn(`[context-enhance] setup ledger close failed: ${messageOf(error)}`) }
+    }
   }
 
   function start() {
+    if (projectInit !== undefined && typeof projectInit.hydrate === 'function') {
+      try { void Promise.resolve(projectInit.hydrate()).catch(error => warn(`[context-enhance] setup ledger hydrate failed: ${messageOf(error)}`)) } catch (error) {
+        warn(`[context-enhance] setup ledger hydrate failed: ${messageOf(error)}`)
+      }
+    }
     ctx.on('loader/volatile-update', () => { void reconcile() })
     ctx.on('agent/created', ({ agent }) => {
       try { handleAgentCreated(agent) } catch (error) { warn(`[context-enhance] agent/created handler failed: ${messageOf(error)}`) }

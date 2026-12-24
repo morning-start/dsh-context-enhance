@@ -7,6 +7,8 @@
  * browser sends one. The actual operations live in `hub.js`; this file only
  * parses requests and shapes responses.
  */
+import { statSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { HubError } from './hub.js'
 
 export const API_PREFIX = '/api/context-enhance'
@@ -59,6 +61,27 @@ function sameOrigin(req) {
   }
 }
 
+function rootFromBody(body) {
+  if (typeof body.root !== 'string' || body.root.trim() === '') {
+    throw new HubError('INVALID_ROOT', 'root 必须是非空字符串', 400)
+  }
+  const absolute = resolve(body.root)
+  let stats
+  try { stats = statSync(absolute) } catch { stats = undefined }
+  if (stats === undefined || !stats.isDirectory()) {
+    throw new HubError('ROOT_NOT_FOUND', `项目目录不存在：${absolute}`, 400)
+  }
+  return absolute
+}
+
+function providerIdsFromBody(body) {
+  if (body.providerIds === undefined) return undefined
+  if (!Array.isArray(body.providerIds) || body.providerIds.some(id => typeof id !== 'string' || id === '')) {
+    throw new HubError('INVALID_PROVIDER', 'providerIds 必须是字符串数组', 400)
+  }
+  return body.providerIds
+}
+
 /**
  * @param {object} req IncomingMessage
  * @param {object} res ServerResponse
@@ -88,7 +111,7 @@ export async function handleApiRequest(req, res, hub) {
     return
   }
 
-  const actions = new Set(['/toggle', '/retry', '/limits'])
+  const actions = new Set(['/toggle', '/retry', '/limits', '/init', '/cancel'])
   if (!actions.has(sub)) {
     fail(res, 404, 'NOT_FOUND', '未知的接口')
     return
@@ -111,7 +134,22 @@ export async function handleApiRequest(req, res, hub) {
     let value
     if (sub === '/toggle') value = await hub.setEnabled(body.id, body.enabled)
     else if (sub === '/retry') value = await hub.retry(body.id)
-    else value = await hub.setLimits(body)
+    else if (sub === '/init') {
+      const root = rootFromBody(body)
+      const providerIds = providerIdsFromBody(body)
+      await hub.initProject({
+        root,
+        ...(providerIds === undefined ? {} : { providerIds }),
+        refresh: body.refresh === true,
+        wait: false,
+      })
+      value = hub.state()
+    } else if (sub === '/cancel') {
+      const root = rootFromBody(body)
+      const providerIds = providerIdsFromBody(body)
+      await hub.cancelProjectInit({ root, ...(providerIds === undefined ? {} : { providerIds }) })
+      value = hub.state()
+    } else value = await hub.setLimits(body)
     sendJson(res, 200, { ok: true, value })
   } catch (error) {
     if (error instanceof HubError) {

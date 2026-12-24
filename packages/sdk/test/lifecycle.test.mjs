@@ -183,6 +183,14 @@ function makeService({ enabled, definitions, cwd }) {
     providers,
     bootstrap,
     isEnabled: id => enabled.has(id),
+    // These tests drive fake bootstrap definitions that do not create real
+    // artifacts; keep the real participation (hasProject / requires) and make
+    // the artifact probe always true.
+    lifecycleOf: provider => {
+      const real = toolLifecycleOf(provider)
+      if (real === undefined || real.hasProject !== true) return real
+      return { ...real, probe: () => ({ ok: true }), revision: 'test', pins: {} }
+    },
     warn: () => {},
   })
   const agent = { id: 'agent-1', session: { cwd } }
@@ -356,6 +364,47 @@ test('service: concurrent inits join the same single-flight task', async () => {
   }
 })
 
+test('service: init starts multiple targets through a small worker pool (default concurrency 2)', async () => {
+  const rootA = makeDir()
+  try {
+    mkdirSync(join(rootA, '.git'))
+    const pending = []
+    let active = 0
+    let maxActive = 0
+    let started = 0
+    const slow = id => ({
+      id, refreshMs: REFRESH_MS,
+      async run(ctx) {
+        active += 1
+        started += 1
+        maxActive = Math.max(maxActive, active)
+        ctx.step('working')
+        await new Promise(resolve => pending.push(resolve))
+        active -= 1
+        return { state: 'ready' }
+      },
+    })
+    const { service, agent } = makeService({
+      enabled: new Set(['codegraph', 'serena', 'sidegraph']),
+      definitions: { codegraph: slow('codegraph'), serena: slow('serena'), sidegraph: slow('sidegraph') },
+      cwd: rootA,
+    })
+    const promise = service.init({ agent })
+    while (started < 2) await new Promise(resolve => setTimeout(resolve, 2))
+    assert.equal(active, 2, 'two targets start together')
+    assert.equal(maxActive, 2)
+    assert.equal(started, 2, 'the third target waits for a free slot')
+    pending.shift()()
+    while (started < 3) await new Promise(resolve => setTimeout(resolve, 2))
+    while (pending.length > 0) pending.shift()()
+    const result = await promise
+    assert.deepEqual(result.results.map(entry => entry.state), ['ready', 'ready', 'ready'])
+    assert.equal(maxActive, 2, 'never more than two recipes run at once')
+  } finally {
+    rmSync(rootA, { recursive: true, force: true })
+  }
+})
+
 test('service: cancel aborts only active tasks of the current project; status/retry/refresh after cancel', async () => {
   const rootA = makeDir()
   try {
@@ -391,6 +440,36 @@ test('service: cancel aborts only active tasks of the current project; status/re
     release()
     assert.equal(service.status({ agent }).results[0].state, 'pending')
     assert.equal(service.cancel({ agent }).cancelled.length, 0)
+  } finally {
+    rmSync(rootA, { recursive: true, force: true })
+  }
+})
+
+test('service: start returns a snapshot immediately and leaves the work running', async () => {
+  const rootA = makeDir()
+  try {
+    mkdirSync(join(rootA, '.git'))
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const { service, agent } = makeService({
+      enabled: new Set(['codegraph']),
+      definitions: {
+        codegraph: {
+          id: 'codegraph', refreshMs: REFRESH_MS,
+          run: async ctx => { ctx.step('working'); await gate; return { state: 'ready' } },
+        },
+      },
+      cwd: rootA,
+    })
+    const snapshot = service.start({ agent })
+    assert.equal(snapshot.results.length, 1)
+    assert.ok(['checking', 'running'].includes(snapshot.results[0].state), `unexpected ${snapshot.results[0].state}`)
+    release()
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (service.status({ agent }).results[0].state === 'ready') break
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    assert.equal(service.status({ agent }).results[0].state, 'ready')
   } finally {
     rmSync(rootA, { recursive: true, force: true })
   }

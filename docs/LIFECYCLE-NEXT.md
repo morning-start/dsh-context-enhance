@@ -1,7 +1,8 @@
 # 生命周期后续实施设计（阶段 2–3）
 
-> 状态：**设计稿（2026-12-24），尚未开始实现**。基线：`2e14df7`（阶段 1 已实现，范围与实测见
-> [LIFECYCLE.md](LIFECYCLE.md) 第 8 节）。
+> 状态：**P2a–P2c、P3a、P3b（设置页与英文 UI 文案）已实现（2026-12-24）**；双语问题/命令文本与
+> P3c Agent 工具尚未做。实现状态与真实验收见第 12 节。
+> 基线：`2e14df7`（阶段 1，见 [LIFECYCLE.md](LIFECYCLE.md) 第 8 节）。
 > 目标：把 `/enhance init` 从「能用」推进到「可长期依赖」——一个主机工具只问一次、初始化状态跨
 > 重启、刷新不降级、多 Provider 可并发、设置页能看也能操作。
 
@@ -36,21 +37,27 @@
   命令文本带安装命令；用户装好后 `/enhance retry serena`。P2a 的 HostToolManager 沿用同一降级，
   不为此另做一套 UI。
 
-结论写回 [LIFECYCLE.md](LIFECYCLE.md) 第 7 节 V1。
+**结论（2026-12-24）**：未在真机上用缺工具 PATH 实测（S1 仍待验证）。P2a 的实现保留了原有降级：
+命令处理器提问失败/没有 agent → 任务落 `needs-install` + 命令；`/enhance retry` 再试。
 
 ### S2 · `storageDomain` 往返 + 打包烟测（V3）
 
-项目内先做最小实验（可以写一个临时脚本 / 一个 `ledger.js` 雏形）：
+**结论（2026-12-24，已在 sandbox 实测）**：
 
-- SDK 增加 peer：`@deepseek-ai/dsh-storage-domain`、`@deepseek-ai/schemastery`（与根包一致，
-  由宿主提供）。**schema 用 schemastery**（已核对安装版 `dsh-storage-domain/lib/index.js`：它
-  import 的是 `@deepseek-ai/schemastery` 的 `Schema`；zod 是旧稿的说法，已在 LIFECYCLE §3.6 更正）。
-- `defineDomain({ name: 'context_enhance_state', version: 1, tables: { setups: domainTable(recordSchema) } })`
-  → `await ctx.get('storageDomain').open(spec)` → `table('setups').put(key, record)` / `get(key)` /
-  `entries()` → `close()`；在真实宿主与 `pnpm pack` 后的临时安装里各验一次。
-- 若 `ctx.get('storageDomain')` 缺失、`open` 抛错或打包后解析失败：ledger 退化为纯内存
-  （行为正确性不变，只失去跨重启的跳过与历史；状态按「无记录 → pending」处理）。在代码里 warn
-  一次并把这个降级写进 `state.storage = 'domain' | 'memory'`（或类似字段），UI 可提示。
+- `domainTable(schema)` 的 `schema` 必须是 **zod**（domain 层调用 `valueSchema.parse(raw)` 校验
+  每条存储记录）。`dsh-storage-domain` 自己的 Config 确实用 schemastery，但**记录 schema 是 zod**；
+  早先 LIFECYCLE §3.6 的「zod」是对的，中途以为 schemastery 是误读——已按实测改正。
+- 根 `index.js` 建 domain `context_enhance_state@1`（表 `setups`，zod schema），把 spec 传给 hub；
+  根包 `peerDependencies` 增加 `@deepseek-ai/dsh-storage-domain` 与 `zod`（宿主分别提供 0.3.0-rc.4
+  与 zod 4.6.6；linked 插件的 peer 解析会自动使用宿主副本）。SDK 的 ledger 是纯 JS，注入 facility
+  + spec，所以单测不需要宿主包。
+- **服务可能在插件激活之后才挂载**（重启后首次 apply 时 `ctx.get('storageDomain')` 恰好在，但
+  `ctx.inject(['storageDomain'])` 的 attach 会与构造时的 `open()` 竞争，第二次 open 报
+  `already-open`）。实现：hub 用 `ctx.inject(['storageDomain'], ...)` 调 `attachStorage()`，
+  ledger 的 attach 先 `await` 正在进行的 `open()`，已是 domain 则不再 open。单测覆盖了这个竞争。
+- 实测文件：`<sandbox home>/storages/context_enhance_state.json`；重启后 `state.storage === 'domain'`，
+  `state.setups` 三项 ready，`/enhance init` 三项「本次跳过」不重跑。
+- storage 缺失/open 失败 → 内存降级（`state.storage === 'memory'`，UI 显示提示）；不阻塞启动。
 
 ## 2. P2a · 共享主机工具（HostToolManager）
 
@@ -175,7 +182,7 @@ createHostToolManager({ definitions, exec, which, userQuestions, consentOf, reme
 
 - 新文件 `packages/sdk/src/lifecycle/ledger.js`，导出 `createSetupLedger({ warn, now })`（
   storageDomain 由调用方传入或内部 `ctx.get('storageDomain')`）。
-- 声明（用 schemastery，见 S2）：
+- 声明（record schema 用 zod，见 S2）：
   - domain 名建议 `context_enhance_state`，`version: 1`，表 `setups`。
   - 记录字段：
     `{ providerId, root, definitionRevision, pins: { [name]: version }, state: 'ready' | 'pending', readyAt?, checkedAt, message?, command?, lastError? }`
@@ -438,7 +445,7 @@ host.ensureBootstrap(provider, root, agent)        // 现在直接调 bootstrap.
 | `packages/sdk/src/http.js` | P3a | `POST /init`、`/cancel`；state 新字段 |
 | `packages/sdk/src/commands.js`、`questions.js` | P3b | 双语文本；状态文案用 setups/lastOutcome |
 | `client.js` | P3b | 项目区、Provider 卡片精简、新 i18n key、动作与轮询 |
-| `index.js` | P2a | 创建 manager；`tools` 传给 bootstrap/hub；peer 依赖（根+SDK）加 `dsh-storage-domain`、`schemastery` |
+| `index.js` | P2a/P2b | 根包 peer 加 `@deepseek-ai/dsh-storage-domain`、`zod`；建 `context_enhance_state` domain（zod schema）传给 hub |
 | `packages/sdk/index.js`、`package.json` | 各阶段 | 导出新 API、子路径、peerDependencies |
 | `packages/sdk/test/*` | 各阶段 | 见各节测试 + 更新旧断言 |
 | `docs/LIFECYCLE.md`、`docs/AUTO_INIT.md`、`README.md` | 各阶段 | 实现状态、验证记录、边界 |
@@ -481,3 +488,39 @@ host.ensureBootstrap(provider, root, agent)        // 现在直接调 bootstrap.
   `requestSeq` 模式扩展到每个动作后统一 refresh）。
 - **文档中的旧口径**：`LIFECYCLE.md` 旧稿里 zod / `state.setups` 等表述已或将在实现时同步更正；
   实现完成后不要保留与代码不符的描述。
+
+## 12. 实现状态（2026-12-24 更新）
+
+已实现并验证：
+
+- **P2a**：`defineHostTool` + `lifecycle/machine/`（manager、uv、codegraph-cli、graphify、git/node/npx、
+  注册表）。runner 通过 `ctx.requireTool` 接入；一个主机工具任务一条车道串行，按 key 单飞、waiter
+  引用计数取消、提问转交下一个 waiter、成功安装的 bin 进入共享 overlay（`tools.pathDirs()`），
+  runner 每次 `which/exec` 动态读取。三个内置配方改为 `ctx.requireTool`，`machine.requires` 生效。
+  单测见 `test/host-tools.test.mjs`；`bootstrap.test.mjs` 新增「Serena+Sidegraph 同缺 uv 只问/装一次」。
+- **P2b**：`lifecycle/ledger.js`（storageDomain + 内存降级、attachStorage 时序）；`service.js` 的
+  `inspectTarget`（probe + ledger revision/pins；live task 覆盖；task ready 但产物丢失 → pending）、
+  `observe/persistOutcome`（服务级写入 ledger，刷新失败保留 ready+warning）、`ensure` synthetic
+  ready gate、`retry(id)` 仍兼容并改走 service。没有改 runner 的旧语义与旧测试。
+- **P2c**：`service.init` 的 worker 池（`initConcurrency` 默认 2）；`cancel` 与工具 waiter 联动；
+  取消刷新保持 ready。
+- **P3a**：`state.setups`（每 root 一条，含 `state/step/message/command/log/warning/refreshing`）、
+  `state.providers[].setup`（聚合 + projects 计数）、`state.tools`、`state.storage`；
+  `POST /api/context-enhance/init`（启动即返回，`wait:false`；root 必须存在且为目录，providerIds
+  校验）、`POST /api/context-enhance/cancel`。
+- **P3b（设置页部分）**：`client.js` 新增「项目初始化」区（按 root 分组：统计、初始化全部 /
+  全部刷新 / 取消进行中、单项 初始化/重试/刷新/取消、失败命令与日志 details）、Provider 卡片
+  「初始化摘要」与「无需项目初始化」、storage memory 提示、新的轮询条件；EN/ZH 字典均已补齐。
+- **真实验收**：见 README「生命周期阶段 2–3」。关键：sandbox 重启后 `state.storage === 'domain'`
+  且 `state.setups` 3 项 ready；`/enhance init` 三项「本次跳过」不重跑；设置页（重载 client 后）
+  出现项目区；`/init`、`/cancel` HTTP 返回 200。
+
+尚未实现 / 仍待验证：
+
+- **S1**：真实缺工具 PATH 下 `/enhance init` 的命令处理器授权卡（沿用原降级，真机未测）。
+- **P3b 双语部分**：`questions.js` 的问题卡片文案与 `/enhance` 结果文本尚未中英并列（设置页 UI
+  已双语）；相关测试仍按现有中文文案断言。
+- **P3c**：Agent 工具 `context_enhance_project` 未注册。
+- `pnpm pack` 后安装冒烟未做（沙盒以 link: 方式加载）。
+- 更新 `docs/LIFECYCLE-NEXT.md` 早先的估计性描述（例如 `state.setups[].log` 仅在内存任务存在
+  时有值；`state.tools` 包含全部尝试过的工具状态）。

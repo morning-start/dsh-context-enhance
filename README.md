@@ -59,8 +59,10 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
   跳过并标出「本次跳过」，失败 / 待装 / 跳过项会被显式重试。还有 `/enhance status|retry|cancel|help`。
   初始化完成后对发起会话走一次正常激活以预热 MCP。每个工具通过 `defineToolLifecycle` 只实现
   自己有的生命周期阶段（机器前置 / 项目阶段都可缺省，例如 Context Mode 没有项目阶段）；
-  设计、边界与实测见 [docs/LIFECYCLE.md](docs/LIFECYCLE.md)（阶段 1 已实现）；P2–P3 的后续
-  实施设计（共享主机工具、ledger、并发、设置页）见 [docs/LIFECYCLE-NEXT.md](docs/LIFECYCLE-NEXT.md)。
+  设计、边界与实测见 [docs/LIFECYCLE.md](docs/LIFECYCLE.md)（阶段 1）与
+  [docs/LIFECYCLE-NEXT.md](docs/LIFECYCLE-NEXT.md)（阶段 2 与阶段 3 主体已实现：共享主机工具
+  单飞、ledger 跨重启、并发池、`/api/context-enhance/init|cancel`、设置页「项目初始化」区）。
+  双语问题/命令文本与 Agent 工具尚未做。
 - **全局只保留一个**：任意会话的首次回合启动唯一全局实例，所有会话共享；按使用它的会话计数，
   最后一个使用者释放后 5 分钟停止（下次使用再启动）。技能保持注册到全局层，开销可忽略。
 - **项目级按会话工作目录启动**：监听 `agent/created` / `agent/disposed`、`agent/inbox/claimed`，
@@ -159,9 +161,11 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
    重建实例。
 8. **一次性初始化（`/enhance init`）**：在会话里运行 `/enhance init`，会把当前会话项目根下
    所有已开启且支持项目初始化的功能（CodeGraph / Serena / Sidegraph）初始化一次并汇总；
-   已就绪的跳过，`--refresh` 强制重跑。`/enhance status` 只读查看，`/enhance retry` 重试
-   未就绪项，`/enhance cancel` 取消进行中的任务，`/enhance help` 列出用法。它只处理当前会话
-   对应的项目根，不替代设置页的逐项重试与连接管理；Context Mode 会显示「无需项目初始化」。
+   已就绪的跳过（ledger 记录 + 产物 probe 双确认，重启后仍有效），`--refresh` 强制重跑。
+   `/enhance status` 只读查看，`/enhance retry` 重试未就绪项，`/enhance cancel` 取消进行中的
+   任务，`/enhance help` 列出用法。它只处理当前会话对应的项目根。设置页的「项目初始化」区
+   按 root 列出所有已开启功能，可「初始化全部 / 全部刷新 / 取消」，并对单项重试、刷新、取消；
+   卡片上的初始化摘要与项目区同源。Context Mode 会显示「无需项目初始化」。
 
 配置里只需要 `enabled`（一般由设置页保存，不需要手写）：
 
@@ -268,17 +272,19 @@ packages/sdk/                      @morning-start/dsh-context-enhance-sdk（work
   src/scopes/root.js               按 Provider 的根解析规则（策略与项目初始化共用）
   src/lifecycle/contract.js        defineToolLifecycle：每个工具只实现自己有的阶段（machine / project 可选）+ 校验
   src/lifecycle/tools/*.js         各工具自己的生命周期实现、共用步骤与注册表（codegraph / serena / sidegraph / context-mode）
-  src/lifecycle/service.js         项目初始化服务：plan / init / status / retry / cancel
+  src/lifecycle/service.js         项目初始化服务：plan / init / start / status / retry / cancel / setups（ledger + probe 判定、并发池、刷新语义）
+  src/lifecycle/ledger.js          SetupLedger：storageDomain 持久化（失败降级内存）
+  src/lifecycle/machine/*          主机工具契约与实现：manager（单飞/车道/waiter 引用/PATH overlay）+ uv / codegraph-cli / graphify / git / node / npx
   src/commands.js                  /enhance 命令的注册、解析与文本摘要
   src/pipelines/index.js           工具管线适配器注册表
   src/pipelines/context-mode.js    Context Mode 的 pre/post/result 适配器（DSH 事件 → ctx_* 行为）
   src/bootstrap/definitions.js     兼容再导出（真实配方已搬到 src/lifecycle/tools/）
-  src/bootstrap/runner.js          单飞状态机、问题封装、共享 bin 目录、重试 / 取消 / retry·refresh 选项
+  src/bootstrap/runner.js          单飞状态机、问题封装、ctx.requireTool 接线、重试 / 取消 / retry·refresh 选项
   src/bootstrap/questions.js       原生 userQuestions 安装授权问题（含命令与四个选项）
   src/bootstrap/shell.js           PATH 查找与固定 argv 的进程执行（超时、中止、输出截断）
   src/taxonomy.js                  category / risk 的中英标签
-  src/http.js                      /api/context-enhance/state（GET）、/toggle、/retry、/limits（POST，需登录）
-  test/*.test.mjs                  node --test 单元测试（67 项）
+  src/http.js                      /api/context-enhance/state（GET）、/toggle、/retry、/limits、/init、/cancel（POST，需登录）
+  test/*.test.mjs                  node --test 单元测试（93 项）
 ```
 
 - **配置**：`Config = Schema.object({ enabled: dict(boolean) })`，`.volatile()` 由 `dsh-settings`
@@ -378,12 +384,13 @@ packages/sdk/                      @morning-start/dsh-context-enhance-sdk（work
   [docs/AUTO_INIT.md](docs/AUTO_INIT.md)。Context Mode 通过
   `npx --yes context-mode@2.2.24` 运行（缓存由 npm 管理），不写入全局 npm；索引目录仍是
   上游自己的 `~/.context-mode`，无需额外初始化。
-- **`/enhance init`（阶段 1）的边界**：初始化状态记录在本次宿主进程内（无 ledger）；宿主
-  重启后 `/enhance status` 对尚无记录的项目显示「未初始化」，`/enhance init` 会按幂等配方
-  重新执行。当前按 Provider 顺序执行；共享主机工具（uv / graphify / codegraph CLI）还没有
-  单飞去重与并发车道，`--refresh` 失败仍沿用 runner 的旧语义（把该项目记为失败）。按 root 的
-  持久化状态、设置页的 root 级按钮与英文界面属于后续阶段，见
-  [docs/LIFECYCLE.md](docs/LIFECYCLE.md) 第 8 节。
+- **生命周期 P2/P3 的边界**：`ready` 由「产物 probe + ledger 记录（revision/pins）」双确认；
+  ledger 存 `<DSH_HOME>/storages/context_enhance_state.json`（`storageDomain` 不可用时降级为
+  本次进程内状态，state 里 `storage: 'memory'`，设置页会提示）。主机工具按一条车道串行安装，
+  同 key 并发只问一次、装一次；`/enhance init` 的项目并发默认 2。刷新失败但产物仍有效 → 显示
+  ready + warning；产物缺失 → pending。**尚未做**：问题卡片与 `/enhance` 结果的中英并列文本
+  （设置页 UI 已双语）；Agent 工具（P3c）；命令处理器中缺工具时授权卡的真机验证（S1）；
+  修改 revision/pins 后的重跑仅由单测覆盖。
 - **同名外部 MCP 复用**只适用于全局 Provider（如 CodeGraph）：本插件无法停掉外部服务；关闭开关
   只撤销自己的技能。外部服务被禁用/删除时，下一次对账会自动改注册/启动自己的同名服务（首选
   名被占用则用 `<name>-enhance`）。如果外部同名独立行尚未产出任何工具（连接中/失败），工具
@@ -394,7 +401,7 @@ packages/sdk/                      @morning-start/dsh-context-enhance-sdk（work
 
 ```bash
 pnpm install               # 首次：安装 devDependencies 并链接 workspace 里的 SDK 包
-pnpm test                  # pnpm --filter "./packages/*" run test → node --test（48 项，位于 packages/sdk/test/）
+pnpm test                  # pnpm --filter "./packages/*" run test → node --test（93 项，位于 packages/sdk/test/）
 pnpm run check             # pnpm test + node scripts/check.mjs
 node scripts/check.mjs     # 仅静态自检：清单、技能、locale、package files 等（需先 pnpm install）
 ```
@@ -606,6 +613,26 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 - 未实测：命令处理器里缺工具时的授权卡（沙盒工具已装齐）、`/enhance cancel` 与 `/enhance retry`
   的真实点击、英文界面。阶段 1 不持久化初始化状态：重启后 `/enhance status` 对无记录的项目
   显示「未初始化」，`/enhance init` 重新校验（配方幂等）。
+
+### 生命周期阶段 2–3（2026-12-24，沙盒真实验收）
+
+- **单测 93/93**：新增 `host-tools.test.mjs`（12 项：主机工具契约、按 key 单飞、工具车道串行、
+  跳过/自装/记住同意、失败与安装后校验、`requires` 依赖链、waiter 取消与提问转交、
+  probeAll 只读、Node 版本门槛、PATH overlay）、`ledger.test.mjs`（7 项：重启复用、删产物只修
+  该 root、revision/pins 失效、刷新失败保 ready+warning、刷新失败且产物缺失 → failed/pending、
+  存储不可用降级、attachStorage 时序）与 `http.test.mjs`（4 项：`/init` 校验与 wait:false、
+  `/cancel`、坏输入、错误透传）。
+- **沙盒 enhance（3101）**：`state.storage === 'domain'`，`/enhance init` 三项 ready；重启沙盒后
+  `state.setups` 三项 ready（`storage` 仍 domain），再发 `/enhance init` 三项「已就绪（本次跳过）」，
+  配方未重跑（ledger 持久化与 probe 判定生效）。`POST /api/context-enhance/init` 与 `/cancel`
+  返回 200 + 新 state。设置页 →「上下文增强」重载后渲染出「项目初始化」区：
+  `3 个功能中 3 个已就绪`、`全部刷新`、每项 `初始化完成` + `刷新`，Provider 卡片显示初始化摘要。
+- **排障中确认的两点**：`domainTable` 的 record schema 必须是 zod（`.parse` 校验；storage-domain
+  的 Config 才是 schemastery）；`ctx.inject(['storageDomain'])` 的 attach 必须等待构造时正在进行的
+  `open()`，否则 `already-open` 会把 ledger 打回 memory。均已修复并由单测/沙盒复验。
+- **尚未验证/未做**：真实缺工具 PATH 下命令处理器的授权卡（S1）；`pnpm pack` 后安装包冒烟；
+  多 Provider 同时缺 uv 的真机一轮（单测 + `host-tools` 用例覆盖）；问题卡片与命令结果双语；
+  Agent 工具（P3c）。
 
 ## 许可
 

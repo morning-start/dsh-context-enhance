@@ -366,9 +366,9 @@ ledger 记录里存 `definitionRevision` + `pins`。ready 判定 = `probe.ok` �
 ### 3.6 持久化：SetupLedger
 
 - 用 DSH 的 `ctx.storageDomain`（当前桌面宿主可用）。在宿主侧声明一个 domain
-  （`defineDomain` + `domainTable`；schema 用 `@deepseek-ai/schemastery`——已对照安装版
-  `dsh-storage-domain/lib/index.js`，它 import 的是 schemastery 而不是 zod；SDK 需补
-  `@deepseek-ai/dsh-storage-domain` 的 peer，并验证打包后可解析）：
+  （`defineDomain` + `domainTable`；**record schema 用 zod**——domain 层用 `valueSchema.parse(raw)`
+  校验每条记录（`dsh-storage-domain` 自己的 Config 才是 schemastery）；根包 peer 补
+  `@deepseek-ai/dsh-storage-domain` 与 `zod`，已实测可解析）：
   - 表 `setups`，键 `${providerId}\u0000${rootKey}`；
   - 记录：`{ providerId, root, definitionRevision, pins, state: 'ready'|'pending', readyAt,
     checkedAt, message?, command?, lastError? }`。
@@ -613,7 +613,7 @@ runner 重构（refresh 失败保持 ready）；`hub.state` 增加 `setups` 与 
 |---|---|---|
 | V1 | 会话命令处理器里 `userQuestions.ask({ agent, signal, questions })` 能弹出原生卡片 | **阶段 1 未实测**（沙盒里工具都已安装）；后续用缺工具环境验证；不能则由任务降级 `needs-install` |
 | V2 | 在插件全局上下文 `ctx.commands.register()` 可用，`/enhance` 不与第一方/别名冲突 | ✅ 已验证：沙盒里 `/enhance help`、`init`、`status` 正常渲染（2026-12-24） |
-| V3 | `ctx.storageDomain` 在当前桌面可用，SDK 的 `defineDomain`（schemastery schema）依赖可解析、打包后仍可加载 | 阶段 2 在沙盒与 `pnpm pack` 产物里各验一次；不可用则内存降级、跳过能力按未记录处理 |
+| V3 | `ctx.storageDomain` 在当前桌面可用，`defineDomain`（zod record schema）依赖可解析、打包后仍可加载 | 已实测沙盒重启往返（LIFECYCLE-NEXT §1 S2）；不可用则内存降级 |
 | V4 | 命令等待期间用户切走/取消调用，任务继续后台运行，`/enhance status` 可查 | **未实测**；实现上命令等待终态，任务不持有调用方 signal（调用方中止不会杀任务）。若真机行为不符，改为"启动即返回 + 状态卡查看" |
 | V5 | `state.setups` 增加后，旧 `client.js` 仍能渲染（多字段忽略） | 阶段 2 更新 client 前用旧设置页跑一次 |
 | V6 | 现有 `installConsent` 在真实设置更新路径下能持久化并在重启后生效 | 阶段 2 的「总是让 Agent 自动安装」实测（此前只有单测） |

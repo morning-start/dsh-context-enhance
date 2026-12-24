@@ -67,7 +67,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/schemastery": "^3.20.1",
-    "@deepseek-ai/dsh-scope": "^0.3.0-rc.3"
+    "@deepseek-ai/dsh-scope": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-storage-domain": "^0.3.0-rc.3",
+    "zod": "^4.0.0"
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": "^3.20.1",

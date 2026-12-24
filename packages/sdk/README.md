@@ -18,7 +18,8 @@ Provider 的自动初始化。
 | `./scopes` | `defaultScopeDefinitions` / `resolveScope`：`global`（CodeGraph）、`project`（Serena / Sidegraph）、`session`（Context Mode）三种加载策略 |
 | `./pipelines` | 工具管线适配器注册表；内置 Context Mode 适配器（大读取拒绝、大结果索引替换、压缩后恢复） |
 | `./bootstrap` | 自动初始化执行器：`createBootstrap`（按 `provider + 项目根` 单飞、`retry` / `refresh` 选项、按根取消）、`bootstrapDefinitions`（codegraph / serena / sidegraph）、`INSTALL_CHOICES` 与 `askInstallChoice`（原生安装授权问题） |
-| `./lifecycle` / `./lifecycle/contract` / `./lifecycle/tools` | 项目初始化服务 `createLifecycleService`；工具生命周期契约 `defineToolLifecycle`（每个工具只实现自己有的 `machine?` / `project?` 阶段）；内置工具实现 `toolLifecycles` / `toolLifecycleOf` |
+| `./lifecycle` / `./lifecycle/contract` / `./lifecycle/tools` | 项目初始化服务 `createLifecycleService`（ledger + probe 判定、并发池）；工具生命周期契约 `defineToolLifecycle` 与主机工具契约 `defineHostTool`；内置工具实现 `toolLifecycles` / `toolLifecycleOf` |
+| `./lifecycle/machine` / `./lifecycle/machine/manager` | `hostToolDefinitions` / `hostToolOf`；`createHostToolManager`（按 key 单飞、串行车道、waiter 取消、PATH overlay） |
 | `./commands` | `/enhance init|status|retry|cancel|help` 的人命令：`createEnhanceCommand`、`parseEnhanceCommand`、`registerCommands(ctx, hub)` |
 | `./http` | `registerHttpApi(ctx, hub)`、`handleApiRequest(req, res, hub)`：`/api/context-enhance/*` 路由实现 |
 | `./skills` | `buildSkillRegistration(provider, skill, serverName)`：把 `SKILL.md` 变成 DSH 技能注册项 |

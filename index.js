@@ -18,6 +18,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import Schema from '@deepseek-ai/schemastery'
 import { createScope } from '@deepseek-ai/dsh-scope'
+import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import { z } from 'zod'
 import { loadCatalog, createHub, ROW_ID, registerHttpApi, createBootstrap, registerCommands } from '@morning-start/dsh-context-enhance-sdk'
 
 export const name = 'dsh-context-enhance'
@@ -38,6 +40,31 @@ export const Config = Schema.object({
   readDenyBytes: Schema.number().min(1024).max(1048576).default(16 * 1024).volatile(),
   replaceTriggerBytes: Schema.number().min(256).max(1048576).default(4 * 1024).volatile(),
   idleTtlMinutes: Schema.number().min(1).max(1440).default(5).volatile(),
+})
+
+/**
+ * Durable setup ledger: which recipe (revision + pins) produced a provider's
+ * project artifacts at a root. Small sidecar data, never session content.
+ */
+// storage-domain validates records with zod (its own Config stays schemastery).
+const setupRecordSchema = z.object({
+  providerId: z.string(),
+  root: z.string(),
+  definitionRevision: z.string(),
+  pins: z.record(z.string(), z.string()).default({}),
+  state: z.string(),
+  readyAt: z.number().default(0),
+  checkedAt: z.number().default(0),
+  message: z.string().default(''),
+  command: z.string().default(''),
+  lastError: z.string().default(''),
+  warning: z.string().default(''),
+})
+
+export const SETUP_DOMAIN = defineDomain({
+  name: 'context_enhance_state',
+  version: 1,
+  tables: { setups: domainTable(setupRecordSchema) },
 })
 
 export function apply(ctx, config) {
@@ -72,6 +99,7 @@ export function apply(ctx, config) {
     version: pkg.version,
     createScope,
     bootstrap,
+    setupDomain: SETUP_DOMAIN,
   })
   hub.start()
   registerHttpApi(ctx, hub)
