@@ -305,7 +305,8 @@ packages/sdk/                      @morning-start/dsh-context-enhance-sdk（work
   （`agent/inbox/claimed` 或 `agent/pre-step`）调用 `ctx.mcpManager.register(name, entry)`
   启动唯一实例，并记录使用者。
   同名外部 MCP（包括独立的 `@deepseek-ai/dsh-mcp-client` 行，按已注册的 `mcp__<name>__*` 工具
-  判断）会被复用，禁用行时用 `<name>-enhance` 备用名。`rec.users` 为空的全局实例 5 分钟后停止
+  判断；若同名独立行尚未产出工具，则通过 mcp-client 的 serverName 冲突拒绝识别并复用该名字）
+  会被复用，禁用行时用 `<name>-enhance` 备用名。`rec.users` 为空的全局实例 5 分钟后停止
   （技能保留）；下次使用再启动。
 - **项目级策略**（`packages/sdk/src/scopes/project.js`）：
   - 会话生命周期：`agent/created` 只登记绑定状态，不绑定/不启动；`agent/inbox/claimed`（回合开始）
@@ -399,8 +400,10 @@ packages/sdk/                      @morning-start/dsh-context-enhance-sdk（work
   「让 Agent 安装」并提交后 uv 安装成功并自动继续到 graphify 的提问。
 - **同名外部 MCP 复用**只适用于全局 Provider（如 CodeGraph）：本插件无法停掉外部服务；关闭开关
   只撤销自己的技能。外部服务被禁用/删除时，下一次对账会自动改注册/启动自己的同名服务（首选
-  名被占用则用 `<name>-enhance`）。如果外部同名独立行尚未产出任何工具（连接中/失败），工具
-  前缀识别不到它，本插件可能注册失败并显示错误；先让外部行连上或停用它，再点「重试连接」。
+  名被占用则用 `<name>-enhance`）。如果外部同名独立行尚未产出任何工具（连接中/失败），
+  mcp-client 会拒绝同名注册：插件检测到该冲突后立刻释放自己的冲突注册，把该名字保留给外部
+  实例并复用（卡片短暂显示重连中，外部工具出现后即就绪），不会再停在失败状态。外部实例一直
+  不可用时，停用或删除该行后点「重试连接」，插件会撤销保留并改注册自己的实例。
   项目级 / 会话级实例使用带哈希的唯一名，不会与手动配置的 `serena` / `sidegraph` 行冲突。
 
 ## 检查与测试

@@ -33,6 +33,14 @@ export function createGlobalScope({ host, providers }) {
 
   /** provider id -> registration record. */
   const records = new Map()
+  /**
+   * Server names a standalone mcp-client row holds before it publishes any
+   * tools. DSH rejects a second instance with the same serverName per scope
+   * ("already in use by another mcp-client instance"); once we learn the row
+   * exists, reuse its name as an external server so the startup visibility
+   * race cannot break the provider card.
+   */
+  const reservedNames = new Set()
   let disposed = false
 
   const warn = host.warn
@@ -61,6 +69,7 @@ export function createGlobalScope({ host, providers }) {
    * Disabled rows and retained records after removal do not count as serving.
    */
   function isReusableExternal(serverName) {
+    if (reservedNames.has(serverName)) return true
     let entry
     try { entry = ctx.mcpManager.list().find(candidate => candidate.name === serverName) } catch { entry = undefined }
     if (entry !== undefined) {
@@ -68,6 +77,17 @@ export function createGlobalScope({ host, providers }) {
       if (['connected', 'connecting', 'reconnecting', 'waiting-credentials', 'waiting-authorization'].includes(entry.status?.state)) return true
     }
     return hasServerTools(toolNames(), serverName)
+  }
+
+  /** Did the manager reject mounting our entry because another mcp-client owns its serverName? */
+  function isMcpClientNameCollision(entry, serverName) {
+    if (entry?.status?.state !== 'failed') return false
+    const message = String(entry.status.lastError ?? '')
+    return message.includes(`mcp-client: serverName "${serverName}" is already in use by another mcp-client instance`)
+  }
+
+  function managerEntry(serverName) {
+    try { return ctx.mcpManager.list().find(entry => entry.name === serverName) } catch { return undefined }
   }
 
   /**
@@ -98,6 +118,7 @@ export function createGlobalScope({ host, providers }) {
         let list = []
         try { list = ctx.mcpManager.list() } catch (error) { warn(`[context-enhance] could not list MCP servers: ${messageOf(error)}`) }
         const taken = new Set(list.map(entry => entry.name))
+        for (const name of reservedNames) taken.add(name)
         if (taken.has(provider.serverName)) {
           // The preferred name is occupied by something we cannot reuse (for
           // example a disabled configured row or a retained record). Leave it
@@ -236,6 +257,8 @@ export function createGlobalScope({ host, providers }) {
       if (!want) {
         host.cancelBootstrap?.(provider.id)
         if (rec !== undefined) await stopProvider(provider.id)
+        reservedNames.delete(provider.serverName)
+        if (rec !== undefined) reservedNames.delete(rec.serverName)
         continue
       }
       if (rec === undefined) {
@@ -245,6 +268,20 @@ export function createGlobalScope({ host, providers }) {
       if (rec.source === 'external' && !isReusableExternal(rec.serverName)) {
         await stopProvider(provider.id)
         plan(provider)
+        continue
+      }
+      if (rec.source !== 'external' && isMcpClientNameCollision(managerEntry(rec.serverName), rec.serverName)) {
+        // Another mcp-client row owns this name but has not exposed its tools
+        // yet. Release our colliding registration and reuse the name as an
+        // external server; the view reports reconnecting until its tools appear.
+        reservedNames.add(rec.serverName)
+        const users = [...rec.users]
+        await stopProvider(provider.id)
+        plan(provider)
+        for (const agent of users) {
+          if (disposed) return
+          ensure(provider, agent)
+        }
       }
     }
   }
@@ -269,12 +306,18 @@ export function createGlobalScope({ host, providers }) {
   async function retry(provider) {
     const rec = records.get(provider.id)
     if (rec?.source === 'external') {
-      try {
-        await ctx.mcpManager.restart(rec.serverName)
-      } catch (error) {
-        throw new HubError('RETRY_FAILED', `重试失败：${messageOf(error)}`, 500)
+      // Only manager-managed external entries can be restarted by name. A
+      // standalone mcp-client row is invisible to the manager; re-plan instead
+      // so a still-present row is reused and a vanished one falls back to ours.
+      if (managerEntry(rec.serverName) !== undefined) {
+        try {
+          await ctx.mcpManager.restart(rec.serverName)
+        } catch (error) {
+          throw new HubError('RETRY_FAILED', `重试失败：${messageOf(error)}`, 500)
+        }
+        return
       }
-      return
+      reservedNames.delete(rec.serverName)
     }
     const users = rec === undefined ? [] : [...rec.users]
     await stopProvider(provider.id)
@@ -326,6 +369,7 @@ export function createGlobalScope({ host, providers }) {
   async function shutdown() {
     disposed = true
     for (const id of [...records.keys()]) await stopProvider(id)
+    reservedNames.clear()
   }
 
   return {

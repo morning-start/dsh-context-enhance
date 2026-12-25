@@ -36,6 +36,7 @@ function createEnv({
   pipelines = toolPipelines,
   configValues = {},
   bootstrap,
+  mountCollisions = [],
 } = {}) {
   const configState = { enabled: { ...initialEnabled }, ...configValues }
   const servers = new Map(serverList.map(server => [
@@ -43,6 +44,7 @@ function createEnv({
     { name: server.name, configured: server.configured ?? true, status: server.status ?? { state: 'connected', toolCount: 1 } },
   ]))
   const registered = new Map()
+  const collidingNames = new Set(mountCollisions)
   const globalSkills = new Map()
   const toolNames = new Set(externalTools)
   const listeners = new Map()
@@ -57,6 +59,7 @@ function createEnv({
   const env = {
     configState, servers, registered, globalSkills, toolNames, liveAgents, writes, warnings,
     indexed, internalCalls,
+    mountCollisions: collidingNames,
     hub: null, settings: null,
     get restarts() { return restarts },
     get restarted() { return env._restarted },
@@ -101,7 +104,14 @@ function createEnv({
       list: () => [...servers.values()].map(server => ({ name: server.name, configured: server.configured, status: server.status })),
       register(name, entry) {
         if (servers.has(name)) throw new Error(`MCP server name "${name}" is taken`)
-        const record = { name, configured: false, entry, status: { state: 'connecting', attempt: 0 } }
+        const record = {
+          name,
+          configured: false,
+          entry,
+          status: collidingNames.has(name)
+            ? { state: 'failed', reason: 'load', lastError: `Error: mcp-client: serverName "${name}" is already in use by another mcp-client instance — pick a unique serverName in cordis.yml` }
+            : { state: 'connecting', attempt: 0 },
+        }
         servers.set(name, record)
         registered.set(name, record)
         let disposed = false
@@ -369,6 +379,62 @@ test('a standalone mcp-client row (tools present, manager list empty) is detecte
   assert.equal(env.registered.size, 0)
   await env.dispose()
   assert.equal(env.globalSkills.size, 0)
+})
+
+test('a standalone mcp-client holding the name before publishing tools is reused instead of failing persistently', async () => {
+  const env = createEnv({ mountCollisions: ['codegraph'] })
+  try {
+    env.hub.start()
+    await env.hub.setEnabled('codegraph', true)
+    const agent = env.addAgent('a', '/tmp/a')
+    env.claim(agent)
+    assert.equal(env.registered.has('codegraph'), true, 'our registration first collides with the standalone row')
+
+    await env.hub.reconcile()
+    assert.equal(env.registered.has('codegraph'), false, 'the colliding registration is released')
+    assert.equal(env.servers.has('codegraph'), false, 'the failed manager record is gone')
+    assert.match(env.globalSkills.get('codegraph-explore').content, /mcp__codegraph__codegraph_explore/)
+    let view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+    assert.equal(view.mcpSource, 'external')
+    assert.equal(view.phase, 'reconnecting')
+
+    env.toolNames.add('mcp__codegraph__codegraph_explore')
+    view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+    assert.equal(view.phase, 'ready')
+    assert.equal(view.toolCount, 1)
+
+    env.claim(agent)
+    assert.equal(env.registered.size, 0, 'later turns reuse the standalone row and register nothing')
+
+    // The standalone row is gone: retry drops the reservation and starts our own instance.
+    env.toolNames.delete('mcp__codegraph__codegraph_explore')
+    env.mountCollisions.delete('codegraph')
+    await env.hub.retry('codegraph')
+    assert.equal(env.registered.has('codegraph'), true, 'retry starts our own instance once the standalone row is gone')
+    view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+    assert.equal(view.mcpSource, 'hub')
+    assert.equal(view.phase, 'starting')
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('retrying a standalone external server never asks the manager to restart an unknown entry', async () => {
+  const env = createEnv({ externalTools: ['mcp__codegraph__codegraph_explore'] })
+  try {
+    env.hub.start()
+    await env.hub.setEnabled('codegraph', true)
+    const before = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+    assert.equal(before.mcpSource, 'external')
+
+    const state = await env.hub.retry('codegraph')
+    const view = state.providers.find(provider => provider.id === 'codegraph')
+    assert.equal(view.mcpSource, 'external')
+    assert.equal(view.phase, 'ready')
+    assert.equal(env.restarts, 0, 'a standalone row is not restarted through the manager')
+  } finally {
+    await env.dispose()
+  }
 })
 
 test('a disabled external row keeps its preferred name, so global codegraph uses a fallback and the skill follows it', async () => {

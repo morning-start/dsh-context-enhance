@@ -51,7 +51,8 @@ Host / Client 代码。**
   `agent/pre-step`）时才启动这个唯一实例，所有会话共享；按使用它的会话计数，最后一个使用者
   释放后 5 分钟停止（技能保留），下次使用再启动。适合单进程即可服务任意仓库的工具（如
   CodeGraph 按 `projectPath` 查询）。同名且已启用的外部 MCP 会被复用（外部进程不归本插件
-  启停）。
+  启停）；独立 `mcp-client` 行在产出工具前与我们的注册同名时，插件识别 mcp-client 的
+  serverName 冲突并释放自己的注册、保留外部名字复用。
 - **`project`**：打开开关不启动进程。当一个 live 会话（Agent）**首次发起模型回合**时，按其
   工作目录解析出的项目根启动一个实例；同一项目根的所有会话共享**同一个** MCP 进程与连接
   （引用计数），最后一个会话释放后保持 5 分钟热态再回收。实例的 serverName 带项目根哈希；
@@ -242,6 +243,9 @@ Call `{{tool:search}}` before grep or read. ...
 - 项目级实例名由 `<serverName>-<哈希>` 生成（13 位哈希后缀），因此 `serverName` 基础名不要太长。
 - 全局 Provider 的能力：同名且启用的外部 MCP 会被复用；如果首选名被一个**禁用**的配置行占用，
   会以 `<serverName>-enhance`（必要时 `-enhance2`…）注册，并把实际名字替换进技能的工具占位符。
+  独立 `mcp-client` 行在尚未产出任何工具时与首选名冲突：插件检测到 mcp-client 的重复
+  serverName 拒绝后释放自己的注册，将该名字视为外部实例复用（状态为重连中，工具出现后就绪），
+  不再要求用户手动点「重试连接」。
   因此技能永远不要写死 `mcp__xxx__`，应使用 `{{tool:xxx}}` 或 `{{server}}`。
 - 项目级与会话级的隔离覆盖工具与技能；mcp-client 上报的服务器 `instructions` 是全局 prompt
   section（Serena 仅一行连接提示，Sidegraph 在非 Grok 宿主不下发，Context Mode 会给出
