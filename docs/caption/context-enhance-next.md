@@ -71,3 +71,24 @@
 - Did: 新增 `packages/sdk/src/scopes/skills.js`、`providers/context-engineering/**`；改 `scopes/index.js`、`catalog.js`、`integration/provider-pack.js`、`testing/conformance.js`、`hub.test.mjs`、`catalog.test.mjs`、`contracts.test.mjs`、`README.md`、`docs/PROVIDERS.md`、`AGENTS.md`。
 - Evidence: `pnpm run check` → exit 0，`OK: 8 providers, 21 skills`；`pnpm test` → 135 pass / 0 fail（新增 hub 测试确认启用只注册技能、无 MCP 注册，关闭后注销；conformance 现在遍历含 skills-only 的全部 Provider；catalog 断言 scope/无 mcp/技能名）。
 - Outcome: done（真实 DSH 设置页中该纯技能 Provider 的卡片展示与开关未点验；单测覆盖注册/注销与无进程路径，记入未验证项）。
+
+## Close
+
+- Gate: `pnpm run check && pnpm test` → exit 0；`check` 输出 `OK: 8 providers, 21 skills; package files, locale, patch and metadata are consistent.`；`pnpm test` → 135 pass / 0 fail。
+- Criteria:
+  1. 失败连接自动重试：有界退避、跳过 waiting-credentials/waiting-authorization、禁用/关闭清理，fake-host 单测覆盖恢复、跳过、取消与轮次上限；通过。
+  2. DeepWiki 与 Context7：均为 `augment` / `global` hosted Provider，带 `deepwiki-usage` / `context7-usage` 技能；catalog、contracts、conformance、README 已更新；通过。Context7 额外支持连字符工具名占位符与 `expandTemplates` 凭据模板透传。
+  3. Sidegraph：`toolLoading: "on-demand"`，共享 `skillNote` 说明先 `mcp__{{server}}__load_tools`；README 同步；通过（真实会话未跑）。
+  4. skill-only Provider：新增 `scope: "skills"` 策略（`packages/sdk/src/scopes/skills.js`），无 MCP/无进程，带 `context-engineering` 原创工作流 skill；catalog/pack conformance/hub 单测覆盖；通过。
+  5. guard：实现 Semgrep Provider（1.190.0、uvx、project scope、on-demand、`semgrep-scan`、machine-only uv lifecycle）；ast-grep 因实验性/无官方发行而暂缓；通过。
+  6. 未新增记忆/历史压缩逻辑，未越界到 context-forge；`AGENTS.md` 与两份项目边界保持一致；通过。
+- Plan: 6/6 完成（entry 1–6，全部 `[x]`），无剩余 open / blocked 项；`git status` 干净。
+- Dispatch: `sidegraph-ondemand` 产出 entry 2 的 manifest/skillNote 改动并由主 agent 复跑门禁；`guard-probe` 只读分析产出 entry 5 的 Semgrep 选择与上游证据。
+- Dead ends: ast-grep MCP 未采纳——只读探测显示其为实验性独立仓、无 PyPI/npm 官方发行、需另装 ast-grep CLI 且无 git tag 可固定；未写入代码。
+- Unverified:
+  - 真实 DSH 宿主里的 failed MCP 自动恢复（单测用 fake mcpManager 覆盖；未真机触发）。
+  - Sidegraph 在真实会话中的 on-demand 工具加载与 `load_tools` 调用（宿主源码确认支持，未实跑）。
+  - DeepWiki/Context7 在 DSH 内的真实工具调用：已直接对远程 MCP 做 `initialize`/`tools/list` 探测；未在真实会话中调用 `ask_wiki_question`/`query-docs`，未配置 Context7 API key 或 OAuth。
+  - Semgrep 的首次 `uvx` 下载、stdio 握手、工具列表与扫描调用（上游探测确认包/命令/Windows wheel；本机未安装、未启动）。
+  - 纯技能 Provider 在 DSH 设置页的真实卡片/开关交互（单测覆盖注册、注销与无进程路径）。
+- Commits: `1246c3b`（自动重试）、`2434ebb`（Sidegraph on-demand）、`141406d`（DeepWiki）、`4fcbe99`（Context7 + 凭据/占位符）、`200852b`（Semgrep）、`9c7f149`（skill-only + Context Engineering）；未改版本号、未打 tag、未推送。
