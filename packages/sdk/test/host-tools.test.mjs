@@ -3,9 +3,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { defineHostTool } from '../src/lifecycle/contract.js'
 import { createHostToolManager } from '../src/lifecycle/machine/manager.js'
-import { hostToolDefinitions, hostToolOf } from '../src/lifecycle/machine/index.js'
-import { CODEGRAPH_VERSION } from '../src/lifecycle/machine/codegraph-cli.js'
-import { toolLifecycleOf } from '../src/lifecycle/tools/index.js'
+import { hostToolDefinitions, hostToolOf, CODEGRAPH_VERSION, toolLifecycleOf } from '../../../builtin/index.js'
 import { loadCatalog } from '../src/catalog.js'
 
 const rootDir = fileURLToPath(new URL('../../..', import.meta.url))
@@ -53,13 +51,15 @@ function makeWorld({ bins = [], exec } = {}) {
 }
 
 function makeManager(world, asker, extra = {}) {
+  const { definitions = {}, ...rest } = extra
   return createHostToolManager({
     exec: world.exec,
     which: world.which,
     getUserQuestions: () => asker?.service,
     baseEnv: { PATH: '', PATHEXT: '.COM;.EXE;.BAT;.CMD' },
     warn: () => {},
-    ...extra,
+    definitions: { ...hostToolDefinitions, ...definitions },
+    ...rest,
   })
 }
 

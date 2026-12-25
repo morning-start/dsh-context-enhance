@@ -7,7 +7,14 @@ import { fileURLToPath } from 'node:url'
 import { loadCatalog } from '../src/catalog.js'
 import { createHub, ROW_ID } from '../src/hub.js'
 import { defaultScopeDefinitions } from '../src/scopes/index.js'
-import { createBootstrap } from '../src/bootstrap/index.js'
+import { createBootstrap as createBootstrapBase } from '../src/bootstrap/index.js'
+import { bootstrapDefinitions, hostToolDefinitions, toolLifecycleOf, toolPipelines } from '../../../builtin/index.js'
+
+const createBootstrap = options => createBootstrapBase({
+  definitions: bootstrapDefinitions,
+  toolDefinitions: hostToolDefinitions,
+  ...options,
+})
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const { providers } = loadCatalog(root)
@@ -26,6 +33,7 @@ function createEnv({
   providers: providerList = providers,
   scopeDefinitions,
   runHook,
+  pipelines = toolPipelines,
   configValues = {},
   bootstrap,
 } = {}) {
@@ -155,7 +163,7 @@ function createEnv({
     Object.defineProperty(config, key, { enumerable: true, get: () => configState[key] })
   }
   env.hub = createHub({
-    ctx, config, providers: providerList, version: '0.1.0', idleTtlMs, scopeDefinitions, runHook,
+    ctx, config, providers: providerList.map(provider => provider.lifecycle === undefined ? { ...provider, lifecycle: toolLifecycleOf(provider) } : provider), version: '0.1.0', idleTtlMs, scopeDefinitions, runHook, pipelines,
     ...(bootstrap === undefined ? {} : { bootstrap }),
     createScope: (_context, agent) => ({
       ctx: { skills: agent.ctx.skills, tools: agent.ctx.tools },

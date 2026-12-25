@@ -4,10 +4,15 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import {
-  GRAPHIFY_VERSION, REFRESH_MS, createBootstrap, createExec, ensureGitignoreEntry,
-} from '../src/bootstrap/index.js'
+import { createBootstrap as createBootstrapBase, createExec } from '../src/bootstrap/index.js'
+import { GRAPHIFY_VERSION, REFRESH_MS, bootstrapDefinitions, hostToolDefinitions, ensureGitignoreEntry } from '../../../builtin/index.js'
 import { loadCatalog } from '../src/catalog.js'
+
+const createBootstrap = options => createBootstrapBase({
+  definitions: bootstrapDefinitions,
+  toolDefinitions: hostToolDefinitions,
+  ...options,
+})
 
 const rootDir = fileURLToPath(new URL('../../..', import.meta.url))
 const { providers } = loadCatalog(rootDir)

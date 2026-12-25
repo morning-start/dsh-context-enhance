@@ -4,10 +4,16 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createBootstrap, REFRESH_MS } from '../src/bootstrap/index.js'
+import { createBootstrap as createBootstrapBase } from '../src/bootstrap/index.js'
 import { loadCatalog } from '../src/catalog.js'
 import { createLifecycleService } from '../src/lifecycle/service.js'
-import { toolLifecycleOf } from '../src/lifecycle/tools/index.js'
+import { REFRESH_MS, bootstrapDefinitions, hostToolDefinitions, toolLifecycleOf } from '../../../builtin/index.js'
+
+const createBootstrap = options => createBootstrapBase({
+  definitions: bootstrapDefinitions,
+  toolDefinitions: hostToolDefinitions,
+  ...options,
+})
 
 const rootDir = fileURLToPath(new URL('../../..', import.meta.url))
 const { providers } = loadCatalog(rootDir)

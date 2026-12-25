@@ -30,7 +30,8 @@ test('shipped catalog loads CodeGraph, Serena, Sidegraph, and Context Mode with 
 
   assert.equal(serena.serverName, 'serena')
   assert.equal(serena.scope, 'project')
-  assert.equal(serena.projectRoot, 'serena')
+  assert.equal(serena.projectRoot, 'markers')
+  assert.deepEqual(serena.rootMarkers, ['.serena/project.yml', '.git'])
   assert.deepEqual(serena.skills.map(skill => skill.name), ['serena'])
   assert.equal(serena.mcp.command, 'uvx')
   assert.ok(serena.mcp.args.includes('serena-agent==2.1.0'))

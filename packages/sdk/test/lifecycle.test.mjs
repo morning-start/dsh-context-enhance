@@ -4,11 +4,17 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createBootstrap, REFRESH_MS } from '../src/bootstrap/index.js'
+import { createBootstrap as createBootstrapBase } from '../src/bootstrap/index.js'
 import { loadCatalog } from '../src/catalog.js'
 import { createLifecycleService } from '../src/lifecycle/service.js'
 import { defineToolLifecycle, normalizeProbeResult } from '../src/lifecycle/contract.js'
-import { toolLifecycleOf, toolLifecycles } from '../src/lifecycle/tools/index.js'
+import { REFRESH_MS, bootstrapDefinitions, hostToolDefinitions, toolLifecycleOf, toolLifecycles } from '../../../builtin/index.js'
+
+const createBootstrap = options => createBootstrapBase({
+  definitions: bootstrapDefinitions,
+  toolDefinitions: hostToolDefinitions,
+  ...options,
+})
 import {
   createEnhanceCommand,
   parseEnhanceCommand,
