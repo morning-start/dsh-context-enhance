@@ -9,34 +9,43 @@
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
+    "./kit": "./src/kit/index.js",
+    "./contracts": "./src/kit/contracts/index.js",
+    "./integration": "./src/integration/index.js",
+    "./dsh": "./src/dsh/index.js",
+    "./testing": "./src/testing/index.js",
+    "./runtime": "./src/runtime.js",
     "./catalog": "./src/catalog.js",
     "./hub": "./src/hub.js",
     "./http": "./src/http.js",
     "./commands": "./src/commands.js",
     "./lifecycle": "./src/lifecycle/service.js",
     "./lifecycle/contract": "./src/lifecycle/contract.js",
-    "./lifecycle/tools": "./src/lifecycle/tools/index.js",
-    "./lifecycle/machine": "./src/lifecycle/machine/index.js",
     "./lifecycle/machine/manager": "./src/lifecycle/machine/manager.js",
     "./scopes": "./src/scopes/index.js",
-    "./pipelines": "./src/pipelines/index.js",
     "./bootstrap": "./src/bootstrap/index.js",
     "./skills": "./src/skills.js",
     "./frontmatter": "./src/frontmatter.js",
     "./taxonomy": "./src/taxonomy.js",
     "./errors": "./src/errors.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./contracts/closed-set.json": "./contracts/closed-set.json"
   },
   "files": [
     "index.js",
     "src",
-    "README.md"
+    "examples",
+    "README.md",
+    "contracts",
+    "scripts"
   ],
   "engines": {
     "node": ">=22.15"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "closed-set": "node scripts/closed-set.mjs --write",
+    "check:closed-set": "node scripts/closed-set.mjs --check"
   },
   "repository": {
     "type": "git",
