@@ -589,10 +589,14 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
 - 脚本：`pnpm test` → `pnpm --filter "./packages/*" run test`（SDK 48 项）；
   `pnpm run check` → `pnpm test` + `node scripts/check.mjs`。
 - CI（`.github/workflows/ci.yml`）改用 pnpm：`pnpm install --frozen-lockfile` 后 `pnpm test`
-  与 `node scripts/check.mjs`。Release 工作流改为 workspace 双包发布：tag 版本必须同时等于
-  根包与 SDK 的 `version` → `pnpm install --frozen-lockfile` + `pnpm run check` →
-  `pnpm pack` 两个包（根包的 `workspace:^` 会被写成 `^X.Y.Z`）→
-  `npm publish <tarball> --provenance --access public`（先 SDK 后根包）→ 创建 GitHub Release。
+  与 `node scripts/check.mjs`。Release 工作流仍是同一个文件，拆成 `sdk` / `plugin` 两个 job，
+  按两套 tag 分别触发：
+  `sdk-vX.Y.Z` 只发 SDK（校验 `packages/sdk/package.json`，GitHub Release 标 `--latest=false`）；
+  `plugin-vX.Y.Z` 只发根包（校验根 `package.json`，要求 `packages/sdk` 的当前版本已在 npm 上，
+  根 tarball 的 `workspace:^` 解析为 `^<SDK 版本>`）。两个 tag 共用 `release` 并发组；
+  `pnpm install --frozen-lockfile` + `pnpm run check` → `pnpm pack` → `npm publish
+  <tarball> --provenance --access public` → 创建 GitHub Release（插件资产
+  `dsh-context-enhance.tgz`）。
 - 验证：`pnpm install`（`pnpm-workspace.yaml` 设 `autoInstallPeers: false`，不把宿主提供的
   `@deepseek-ai/dsh-scope` 当公网依赖安装）；`pnpm run check` 48/48 + 静态检查通过；
   `dsh_project_check` 12/12；`dsh_plugin_check` 0 fail / 2 预期 warn。
@@ -603,7 +607,7 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
   Sidegraph 仍自动初始化到 `ready`，MCP 1 / 22 / 27 个工具。
 - 发布状态（2026-12-25 更新）：根包 0.2.0 已在 npm 上；SDK 0.2.0 已通过本地引导发布
   （public，无 provenance）；两个包的 Trusted Publisher 均已配置（`release.yml`）。
-  0.3.0 起由 tag → `release.yml` 的 OIDC 锁步发布，真实的双包 OIDC 发布待该 tag 验证。
+  0.3.0 已通过 `v0.3.0` 完成双包 OIDC 发布；之后的 SDK 用 `sdk-v*`、插件用 `plugin-v*` 分别触发。
 
 ### 项目初始化入口 `/enhance`（阶段 1，2026-12-24，沙盒真实验收）
 

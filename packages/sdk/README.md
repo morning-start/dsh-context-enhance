@@ -3,7 +3,8 @@
 Context Enhance 的 SDK：**独立可用的半（kit）+ 明确的接入半（integration）+ 宿主运行时（runtime）**。
 完整分层、端口、契约与验收见仓库根 [docs/SDK.md](../../docs/SDK.md)。
 
-本包是 pnpm workspace 里的库包（`packages/sdk`），根 bundle 以 `workspace:^` 依赖它，二者版本锁步。
+本包是 pnpm workspace 里的库包（`packages/sdk`），根 bundle 以 `workspace:^` 依赖它（打包时解析为
+`^<本包版本>`）；两包由各自的 tag（`sdk-v*` / `plugin-v*`）独立发布。
 源码为纯 ESM JavaScript，无构建步骤。
 
 ## 入口
@@ -59,6 +60,7 @@ node scripts/conformance.mjs examples/provider-pack/tool-dependency.mjs --run
 
 ## 版本
 
-与根包锁步发布（同一 `version`）。契约变化随 SDK semver 发布，不维护第三套契约版本常量；
+与根包各自独立发版：本包由 `sdk-v*` 触发先发，根包由 `plugin-v*` 触发并依赖当时已发布的 SDK
+版本。契约变化随 SDK semver 发布，不维护第三套契约版本常量；
 机器可校验面用 `scripts/closed-set.mjs --write/--check` 生成的 `contracts/closed-set.json` 对账。
-发布时先发本包，再发根包；见 [docs/RELEASE.md](../../docs/RELEASE.md)。
+发布时先发本包（`sdk-v*`），再发根包（`plugin-v*`）；见 [docs/RELEASE.md](../../docs/RELEASE.md)。

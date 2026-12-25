@@ -292,7 +292,8 @@ node scripts/conformance.mjs examples/provider-pack/tool-dependency.mjs --run
 
 ## 版本与兼容
 
-- **只有两个版本**：SDK 包版本与根 bundle（产品）包版本，二者锁步发布；发布顺序与流程见 [RELEASE.md](RELEASE.md)。
+- **只有两个版本**：SDK 包版本与根 bundle（产品）包版本；二者由各自的 tag（`sdk-v*` / `plugin-v*`）独立发布，
+  根包依赖当时已发布的 SDK 版本（`^<SDK 版本>`）。发布顺序与流程见 [RELEASE.md](RELEASE.md)。
 - 契约变化随 **SDK semver** 发布：破坏性变更 → major，新增 → minor；兼容策略写进本文档。**不维护** `CONTRACT_VERSION` / `PACK_API_VERSION` / `INTEGRATION_API_VERSION` / `HUB_API_VERSION` / `STATE_VERSION` 这类第三套契约版本号，状态/服务对象也不带 `apiVersion` / `stateVersion` 字段。
 - 机器可校验的公开面由单一源头生成：[`contracts/closed-set.json`](../packages/sdk/contracts/closed-set.json) 汇总错误码+默认 HTTP status、lifecycle outcome、host tool states 与 install actions；源头在 `errors.js` / `kit/contracts/lifecycle.js` / `kit/contracts/host-tool.js` / `kit/infra/questions.js`，经 `scripts/closed-set.mjs --write` 生成、`--check` 对账，生成物不得手改。
 

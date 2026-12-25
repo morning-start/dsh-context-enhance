@@ -1,19 +1,25 @@
 # dsh-plugin-creator:generated workflow - replace it wholesale when the template changes (the release:pipeline rule in checks.json guards its content)
 name: Release
 
-# Tag-driven release for a DSH plugin package. Copy this file to another plugin
-# as-is: every step works with nothing but package.json, and the ones that need
-# this repository's own tooling are skipped when that tooling is absent.
+# Tag-driven release for the two packages in this pnpm workspace, one workflow
+# file with two jobs. Keeping both jobs in `release.yml` keeps the npm Trusted
+# Publisher configuration for BOTH packages valid (it binds the workflow
+# filename, not the job name), so no npm-side re-authorization is needed.
 #
-#   git tag v1.0.0 && git push origin v1.0.0
+#   sdk-vX.Y.Z     -> sdk job    (packages/sdk, @morning-start/dsh-context-enhance-sdk)
+#   plugin-vX.Y.Z  -> plugin job (root bundle, @morning-start/dsh-context-enhance)
 #
-# This repository is a pnpm workspace: the SDK package (packages/sdk) is
-# published first, then the root bundle that depends on it via workspace:^.
-# Both package.json versions must equal the tag (without the v).
+# The tag version must equal that package's package.json version. A plugin
+# release also requires the workspace SDK version to be published first
+# (sdk-v<SDK version>), because pnpm pack rewrites the root bundle's
+# workspace:^ dependency to ^<SDK version>.
+#
+#   git tag sdk-v1.0.0 && git push origin sdk-v1.0.0
+#   git tag plugin-v1.0.0 && git push origin plugin-v1.0.0
 #
 # Publishing credential, in order of preference:
 #
-#   1. NPM_TOKEN — if the repository has that secret, it is used. Explicit, and
+#   1. NPM_TOKEN — if the repository has that secret, it is used. Explicit and
 #      works on any npm account, including ones where OIDC is not set up.
 #   2. OIDC trusted publishing — with no secret, `npm publish` exchanges this
 #      job's identity for a short-lived credential. Nothing long-lived sits in
@@ -36,7 +42,7 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['sdk-v*', 'plugin-v*']
   workflow_dispatch:
 
 permissions:
@@ -54,7 +60,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  # ---------------------------------------------------------------- SDK job
+  sdk:
+    if: startsWith(github.ref_name, 'sdk-v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -76,21 +84,174 @@ jobs:
           npm --version
           node -e "const v=require('child_process').execSync('npm --version').toString().trim(); const [a,b]=v.split('.').map(Number); if (a<11||(a===11&&b<5)) { console.error('npm '+v+' cannot use trusted publishing; 11.5.1 or newer is required'); process.exit(1) }"
 
-      - name: The tag must match both package.json versions
+      - name: The tag must match packages/sdk/package.json
         run: |
-          version=$(node -p "require('./package.json').version")
-          sdk_version=$(node -p "require('./packages/sdk/package.json').version")
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$version" != "$tag" ] || [ "$sdk_version" != "$tag" ]; then
-            echo "::error::tag $GITHUB_REF_NAME must match both package.json versions (root $version, sdk $sdk_version)"
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#sdk-v}"
+          manifest_version=$(node -p "require('./packages/sdk/package.json').version")
+          if [ -z "$version" ] || [ "$version" != "$manifest_version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME must match packages/sdk/package.json version ($manifest_version)"
             exit 1
           fi
-          echo "releasing $version (SDK + root bundle)"
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "releasing SDK $version from tag $GITHUB_REF_NAME"
 
-      - name: The package must be installable
+      - name: The SDK must stay a library, not a plugin
+        run: |
+          node -e "const m=require('./packages/sdk/package.json'); if(m.dsh) { console.error('the SDK package must not carry dsh.bundle / dsh.client: it is a library, not a plugin'); process.exit(1) }"
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Catalog and manifest checks
+        run: node scripts/check.mjs
+
+      # Optional gate: present only in repositories that ship this toolkit's
+      # scripts. A plain plugin package has no scripts/ and skips both steps.
+      - name: Readiness check (when the toolkit is present)
+        if: hashFiles('scripts/release.mjs') != ''
+        run: node scripts/release.mjs check .
+
+      - name: Suites (when the toolkit is present)
+        if: hashFiles('scripts/release.mjs') != ''
+        run: |
+          for suite in try-tool try-sandbox try-checks try-audit try-generate try-release try-market try-adopt; do
+            [ -f "scripts/$suite.mjs" ] && node "scripts/$suite.mjs"
+          done
+          [ -f scripts/check-project.mjs ] && node scripts/check-project.mjs .
+
+      - name: Pack the SDK
+        run: |
+          set -euo pipefail
+          mkdir -p dist /tmp/pack-sdk
+          (cd packages/sdk && pnpm pack --pack-destination /tmp/pack-sdk)
+          sdk_tgz=$(ls /tmp/pack-sdk/*.tgz | head -n 1)
+          cp "$sdk_tgz" dist/dsh-context-enhance-sdk.tgz
+          echo "RELEASE_ASSET=dist/dsh-context-enhance-sdk.tgz" >> "$GITHUB_ENV"
+          tar -xOf "$sdk_tgz" package/package.json > /tmp/sdk-package.json
+          node -e "const fs=require('node:fs'); const p=JSON.parse(fs.readFileSync('/tmp/sdk-package.json','utf8')); if (p.name!=='@morning-start/dsh-context-enhance-sdk') { console.error('unexpected SDK package name: '+p.name); process.exit(1) } if (p.version!==process.env.RELEASE_VERSION) { console.error('SDK tarball version '+p.version+' does not match '+process.env.RELEASE_VERSION); process.exit(1) }"
+          echo "SDK_TGZ=$sdk_tgz" >> "$GITHUB_ENV"
+
+      # Credential, in order of preference:
+      #   1. NPM_TOKEN — if this repository has the secret, use it. Explicit and
+      #      works on any account.
+      #   2. OIDC trusted publishing — no secret at all: npm mints a short-lived
+      #      credential from this job's identity. Needs the Trusted Publisher
+      #      saved for this package (workflow filename release.yml).
+      # The step always runs; a missing token must not be able to silence it.
+      - name: Publish the SDK to the registry
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            echo "publishing with the NPM_TOKEN secret"
+            export NODE_AUTH_TOKEN="$NPM_TOKEN"
+          else
+            # setup-node wrote `_authToken=${NODE_AUTH_TOKEN}` into .npmrc. With the
+            # variable unset npm must fall through to trusted publishing, so drop
+            # the line rather than hand it an empty credential.
+            echo "no NPM_TOKEN secret: publishing with OIDC trusted publishing"
+            if [ -f "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}" ]; then
+              sed -i '/_authToken/d' "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+            fi
+          fi
+
+          name=$(node -p "require('./packages/sdk/package.json').name")
+          version=$(node -p "require('./packages/sdk/package.json').version")
+          encoded=$(node -p "require('./packages/sdk/package.json').name.replace('/', '%2f')")
+          # A version can only be published once. If it already exists in the
+          # registry (for example this tag was pushed after a bootstrap publish),
+          # skip the publish and let the release step continue.
+          if curl -fsS "https://registry.npmjs.org/${encoded}/${version}" >/dev/null 2>&1; then
+            echo "$name@$version is already in the registry; skipping npm publish"
+            exit 0
+          fi
+          # No pipe around `npm publish`: a pipeline reports the last command's
+          # status, so `npm publish | tee` succeeds when publish fails. Capture
+          # the output, then decide on the real exit code.
+          set +e
+          npm publish "$SDK_TGZ" --provenance --access public > /tmp/publish.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/publish.log
+          if [ "$status" -eq 0 ]; then
+            echo "published $name@$version"
+            exit 0
+          fi
+          if grep -qi 'cannot publish over the previously published versions' /tmp/publish.log; then
+            echo "::error::$name@$version is already in the registry. A published version cannot be overwritten: bump packages/sdk/package.json and push a NEW sdk-v tag."
+          elif [ -n "${NPM_TOKEN:-}" ]; then
+            echo "::error::publishing $name@$version with the NPM_TOKEN secret failed; the token may be expired or lack publish rights for $name. See the npm output above."
+          else
+            echo "::error::the registry did not accept this job's OIDC identity for $name@$version. Either add an NPM_TOKEN secret, or configure a Trusted Publisher on npmjs.com -> $name -> Settings -> Trusted Publisher -> GitHub Actions with workflow filename release.yml. Until one of those exists npm treats the publish as anonymous and answers 404."
+          fi
+          exit 1
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Idempotent: a rerun (or a tag pushed twice) must not fail here.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists"
+            exit 0
+          fi
+          # Marketplace entries resolve releases/latest/download/dsh-context-enhance.tgz,
+          # so an SDK release must never become the latest GitHub Release.
+          gh release create "$GITHUB_REF_NAME" "$RELEASE_ASSET" --title "$GITHUB_REF_NAME" --generate-notes --latest=false
+
+      # After the release on purpose: the registry can take longer than any
+      # reasonable wait to serve a brand-new version, and that lag must not hold
+      # up the tarball people install from. Read-only (`npm view`), so it needs
+      # no credential.
+      - name: Registry propagation (advisory)
+        if: hashFiles('scripts/release.mjs') != ''
+        continue-on-error: true
+        run: node scripts/release.mjs verify packages/sdk --version "${RELEASE_VERSION}" --wait 600
+
+  # -------------------------------------------------------------- plugin job
+  plugin:
+    if: startsWith(github.ref_name, 'plugin-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.11.2
+
+      - uses: actions/setup-node@v7
+        with:
+          # Trusted publishing needs a supported LTS.
+          node-version: lts/*
+          registry-url: https://registry.npmjs.org
+          cache: pnpm
+
+      - name: npm must be new enough for trusted publishing
+        run: |
+          npm install -g npm@latest
+          npm --version
+          node -e "const v=require('child_process').execSync('npm --version').toString().trim(); const [a,b]=v.split('.').map(Number); if (a<11||(a===11&&b<5)) { console.error('npm '+v+' cannot use trusted publishing; 11.5.1 or newer is required'); process.exit(1) }"
+
+      - name: The tag must match package.json
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#plugin-v}"
+          manifest_version=$(node -p "require('./package.json').version")
+          if [ -z "$version" ] || [ "$version" != "$manifest_version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME must match package.json version ($manifest_version)"
+            exit 1
+          fi
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "releasing plugin $version from tag $GITHUB_REF_NAME"
+
+      - name: The plugin bundle must be installable
         run: |
           node -e "const m=require('./package.json'); if(!m.dsh?.bundle?.patch) { console.error('no dsh.bundle.patch: dsh plugin add would refuse this'); process.exit(1) }"
-          node -e "const m=require('./packages/sdk/package.json'); if(m.dsh) { console.error('the SDK package must not carry dsh.bundle / dsh.client: it is a library, not a plugin'); process.exit(1) }"
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
@@ -117,35 +278,48 @@ jobs:
 
       # pnpm pack resolves `workspace:^` to the SDK's actual version; npm pack
       # would leave the protocol in package.json and break installs.
-      - name: Pack SDK and root bundle
+      - name: Pack the plugin bundle
         run: |
-          mkdir -p dist /tmp/pack-sdk /tmp/pack-root
-          (cd packages/sdk && pnpm pack --pack-destination /tmp/pack-sdk)
+          set -euo pipefail
+          mkdir -p dist /tmp/pack-root
           pnpm pack --pack-destination /tmp/pack-root
+          root_tgz=$(ls /tmp/pack-root/*.tgz | head -n 1)
           # Marketplace entries point at releases/latest/download/<name>.tgz, where
           # the tag resolves at request time but the filename is literal. A version
           # in the asset name would 404 at the next release.
           asset=$(node -p "require('./package.json').name.replace(/^@[^/]+\//, '')")
-          cp /tmp/pack-root/*.tgz "dist/$asset.tgz"
-          # GITHUB_ENV only reaches later steps, so keep local variables for the
-          # check below as well as exporting them for the publish step.
-          sdk_tgz=$(ls /tmp/pack-sdk/*.tgz | head -n 1)
-          root_tgz=$(ls /tmp/pack-root/*.tgz | head -n 1)
-          echo "ASSET=dist/$asset.tgz" >> "$GITHUB_ENV"
-          echo "SDK_TGZ=$sdk_tgz" >> "$GITHUB_ENV"
-          echo "ROOT_TGZ=$root_tgz" >> "$GITHUB_ENV"
+          cp "$root_tgz" "dist/$asset.tgz"
+          echo "RELEASE_ASSET=dist/$asset.tgz" >> "$GITHUB_ENV"
           # The root tarball must depend on a concrete SDK version, never on workspace:.
-          tar -xOf "$root_tgz" package/package.json | grep -q '"@morning-start/dsh-context-enhance-sdk": "\^' \
-            || { echo "::error::root tarball did not resolve the workspace SDK dependency"; exit 1; }
+          tar -xOf "$root_tgz" package/package.json > /tmp/root-package.json
+          node -e "const fs=require('node:fs'); const p=JSON.parse(fs.readFileSync('/tmp/root-package.json','utf8')); const sdk=require('./packages/sdk/package.json'); if (p.name!=='@morning-start/dsh-context-enhance') { console.error('unexpected plugin package name: '+p.name); process.exit(1) } if (p.version!==process.env.RELEASE_VERSION) { console.error('plugin tarball version '+p.version+' does not match '+process.env.RELEASE_VERSION); process.exit(1) } const want='^'+sdk.version; const got=p.dependencies?.['@morning-start/dsh-context-enhance-sdk']; if (got!==want) { console.error('root tarball must depend on '+want+' (the workspace SDK version), got '+got); process.exit(1) }"
+          echo "ROOT_TGZ=$root_tgz" >> "$GITHUB_ENV"
+
+      # A plugin release must never point at an SDK version nobody can install.
+      - name: Wait for the matching SDK version on the registry
+        run: |
+          set -euo pipefail
+          sdk_version=$(node -p "require('./packages/sdk/package.json').version")
+          encoded='@morning-start%2fdsh-context-enhance-sdk'
+          for attempt in $(seq 1 30); do
+            if curl -fsS "https://registry.npmjs.org/$encoded/$sdk_version" >/dev/null 2>&1; then
+              echo "SDK @morning-start/dsh-context-enhance-sdk@$sdk_version is available"
+              exit 0
+            fi
+            echo "waiting for SDK $sdk_version on npm ($attempt/30)..."
+            if [ "$attempt" -lt 30 ]; then sleep 10; fi
+          done
+          echo "::error::SDK @morning-start/dsh-context-enhance-sdk@$sdk_version is not on npm yet. Push sdk-v$sdk_version first and wait for its Release run to finish, then rerun this plugin release."
+          exit 1
 
       # Credential, in order of preference:
       #   1. NPM_TOKEN — if this repository has the secret, use it. Explicit and
       #      works on any account.
       #   2. OIDC trusted publishing — no secret at all: npm mints a short-lived
-      #      credential from this job's identity. Needs a Trusted Publisher
-      #      configured on npmjs.com for EACH package.
+      #      credential from this job's identity. Needs the Trusted Publisher
+      #      saved for this package (workflow filename release.yml).
       # The step always runs; a missing token must not be able to silence it.
-      - name: Publish to the registry (SDK, then root bundle)
+      - name: Publish the plugin bundle to the registry
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -163,56 +337,47 @@ jobs:
             fi
           fi
 
-          publish_one() {
-            local dir="$1" tgz="$2"
-            local name version encoded status
-            if node -e "process.exit(require('./$dir/package.json').private === true ? 0 : 1)"; then
-              echo "$dir: package.json is private: skipping npm publish"
-              return 0
-            fi
-            name=$(node -p "require('./$dir/package.json').name")
-            version=$(node -p "require('./$dir/package.json').version")
-            # A version can only be published once. If it already exists in the
-            # registry (for example this tag was pushed after a local bootstrap
-            # publish), skip the publish and let the release step continue.
-            encoded=$(node -p "require('./$dir/package.json').name.replace('/', '%2f')")
-            if curl -fsS "https://registry.npmjs.org/${encoded}/${version}" >/dev/null 2>&1; then
-              echo "$name@$version is already in the registry; skipping npm publish"
-              return 0
-            fi
-            # No pipe around `npm publish`: a pipeline reports the last command's
-            # status, so `npm publish | tee` succeeds when publish fails. Capture
-            # the output, then decide on the real exit code.
-            set +e
-            npm publish "$tgz" --provenance --access public > /tmp/publish.log 2>&1
-            status=$?
-            set -e
-            cat /tmp/publish.log
-            if [ "$status" -eq 0 ]; then
-              echo "published $name@$version"
-              return 0
-            fi
-            if grep -qi 'cannot publish over the previously published versions' /tmp/publish.log; then
-              echo "::error::$name@$version is already in the registry. A published version cannot be overwritten: bump package.json and push a NEW tag."
-            elif [ -n "${NPM_TOKEN:-}" ]; then
-              echo "::error::publishing $name@$version with the NPM_TOKEN secret failed; the token may be expired or lack publish rights for $name. See the npm output above."
-            else
-              echo "::error::the registry did not accept this job's OIDC identity for $name@$version. Either add an NPM_TOKEN secret, or configure a Trusted Publisher on npmjs.com -> $name -> Settings -> Trusted Publisher -> GitHub Actions with workflow filename release.yml. Until one of those exists npm treats the publish as anonymous and answers 404."
-            fi
-            return 1
-          }
-
-          publish_one "packages/sdk" "$SDK_TGZ"
-          publish_one "." "$ROOT_TGZ"
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          encoded=$(node -p "require('./package.json').name.replace('/', '%2f')")
+          # A version can only be published once. If it already exists in the
+          # registry (for example this tag was pushed after a local bootstrap
+          # publish), skip the publish and let the release step continue.
+          if curl -fsS "https://registry.npmjs.org/${encoded}/${version}" >/dev/null 2>&1; then
+            echo "$name@$version is already in the registry; skipping npm publish"
+            exit 0
+          fi
+          # No pipe around `npm publish`: a pipeline reports the last command's
+          # status, so `npm publish | tee` succeeds when publish fails. Capture
+          # the output, then decide on the real exit code.
+          set +e
+          npm publish "$ROOT_TGZ" --provenance --access public > /tmp/publish.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/publish.log
+          if [ "$status" -eq 0 ]; then
+            echo "published $name@$version"
+            exit 0
+          fi
+          if grep -qi 'cannot publish over the previously published versions' /tmp/publish.log; then
+            echo "::error::$name@$version is already in the registry. A published version cannot be overwritten: bump package.json and push a NEW plugin-v tag."
+          elif [ -n "${NPM_TOKEN:-}" ]; then
+            echo "::error::publishing $name@$version with the NPM_TOKEN secret failed; the token may be expired or lack publish rights for $name. See the npm output above."
+          else
+            echo "::error::the registry did not accept this job's OIDC identity for $name@$version. Either add an NPM_TOKEN secret, or configure a Trusted Publisher on npmjs.com -> $name -> Settings -> Trusted Publisher -> GitHub Actions with workflow filename release.yml. Until one of those exists npm treats the publish as anonymous and answers 404."
+          fi
+          exit 1
 
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Idempotent: a rerun (or a tag pushed twice) must not fail here.
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            && echo "release $GITHUB_REF_NAME already exists" \
-            || gh release create "$GITHUB_REF_NAME" "$ASSET" --title "$GITHUB_REF_NAME" --generate-notes
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists"
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" "$RELEASE_ASSET" --title "$GITHUB_REF_NAME" --generate-notes
 
       # After the release on purpose: the registry can take longer than any
       # reasonable wait to serve a brand-new version, and that lag must not hold
@@ -221,4 +386,4 @@ jobs:
       - name: Registry propagation (advisory)
         if: hashFiles('scripts/release.mjs') != ''
         continue-on-error: true
-        run: node scripts/release.mjs verify . --version "${GITHUB_REF_NAME#v}" --wait 600
+        run: node scripts/release.mjs verify . --version "${RELEASE_VERSION}" --wait 600
