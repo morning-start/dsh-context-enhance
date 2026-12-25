@@ -1,0 +1,114 @@
+{
+  "errors": [
+    {
+      "code": "BAD_URL",
+      "status": 400
+    },
+    {
+      "code": "BODY_TOO_LARGE",
+      "status": 413
+    },
+    {
+      "code": "CONTENT_TYPE",
+      "status": 415
+    },
+    {
+      "code": "INIT_UNAVAILABLE",
+      "status": 503
+    },
+    {
+      "code": "INTERNAL",
+      "status": 500
+    },
+    {
+      "code": "INVALID_ENABLED",
+      "status": 400
+    },
+    {
+      "code": "INVALID_JSON",
+      "status": 400
+    },
+    {
+      "code": "INVALID_LIMITS",
+      "status": 400
+    },
+    {
+      "code": "INVALID_PROVIDER",
+      "status": 400
+    },
+    {
+      "code": "INVALID_ROOT",
+      "status": 400
+    },
+    {
+      "code": "METHOD_NOT_ALLOWED",
+      "status": 405
+    },
+    {
+      "code": "NOT_ENABLED",
+      "status": 400
+    },
+    {
+      "code": "NOT_FOUND",
+      "status": 404
+    },
+    {
+      "code": "NOT_INITIALIZABLE",
+      "status": 400
+    },
+    {
+      "code": "NO_WORKDIR",
+      "status": 400
+    },
+    {
+      "code": "ORIGIN_NOT_ALLOWED",
+      "status": 403
+    },
+    {
+      "code": "RETRY_FAILED",
+      "status": 500
+    },
+    {
+      "code": "ROOT_NOT_FOUND",
+      "status": 400
+    },
+    {
+      "code": "SETTINGS_UNAVAILABLE",
+      "status": 503
+    },
+    {
+      "code": "STATE_FAILED",
+      "status": 500
+    },
+    {
+      "code": "UNKNOWN_PROVIDER",
+      "status": 404
+    },
+    {
+      "code": "WRITE_FAILED",
+      "status": 500
+    }
+  ],
+  "lifecycleOutcomes": [
+    "ready",
+    "failed",
+    "needs-install",
+    "skipped"
+  ],
+  "hostToolStates": [
+    "checking",
+    "asking",
+    "installing",
+    "ready",
+    "failed",
+    "cancelled",
+    "needs-install",
+    "skipped"
+  ],
+  "installActions": [
+    "agent",
+    "agent-always",
+    "manual",
+    "skip"
+  ]
+}
