@@ -104,12 +104,14 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 | **Sidegraph** 0.41.0 | 上下文增强 | 项目级 | `uvx --from sidegraph==0.41.0 --python 3.13 sidegraph-mcp --repo-root`（stdio）；工具按需加载，先调用 `mcp__<server>__load_tools` | 14 个：`sidegraph-explain-why`、`sidegraph-record-decision` 等 | `uv/uvx`、git 与 Graphify 引擎（`graphifyy==0.9.90`，缺失时询问并展示安装命令，可由 Agent 安装）；首次使用自动 `graphify update .`、追加 `.gitignore`、`sidegraph-init --no-hooks --no-settings` |
 | **Context Mode** 2.2.24 | 上下文节省 | 会话级 | `npx --yes context-mode@2.2.24 server --agent gemini`（stdio；DSH 工具管线适配） | 1 个原创使用技能：`context-mode-usage` | Node ≥ 24.15.0 与 `npx`；首次使用拉取 npm 包；`ctx_execute` 会在本机执行代码 |
 | **DeepWiki** | 上下文增强 | 全局 | `https://mcp.deepwiki.com/mcp`（streamable-http） | 1 个使用技能：`deepwiki-usage` | 免费远程 MCP，无需凭据或本地安装；仅公开 GitHub 仓库，需要网络 |
+| **Context7** | 上下文增强 | 全局 | `https://mcp.context7.com/mcp`（streamable-http） | 1 个使用技能：`context7-usage` | 免费托管 MCP，无需凭据或本地安装；API key 可选（更高限额）；需要网络 |
 
 清单与文案见 [providers/codegraph/provider.json](providers/codegraph/provider.json)、
 [providers/serena/provider.json](providers/serena/provider.json)、
 [providers/sidegraph/provider.json](providers/sidegraph/provider.json)、
 [providers/context-mode/provider.json](providers/context-mode/provider.json)、
-[providers/deepwiki/provider.json](providers/deepwiki/provider.json)。
+[providers/deepwiki/provider.json](providers/deepwiki/provider.json)、
+[providers/context7/provider.json](providers/context7/provider.json)。
 
 **关于"技能"来源**
 

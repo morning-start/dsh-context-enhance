@@ -7,7 +7,10 @@
  * the preferred serverName was taken and the hub registered under a fallback.
  */
 
-const TOOL_PLACEHOLDER = /\{\{tool:([A-Za-z0-9_]+)\}\}/g
+// MCP tool names may contain hyphens and dots (Context7 exposes
+// `resolve-library-id` / `query-docs`), so keep the placeholder grammar wider
+// than JavaScript identifiers.
+const TOOL_PLACEHOLDER = /\{\{tool:([A-Za-z0-9_.-]+)\}\}/g
 
 export function providerToolName(serverName, rawToolName) {
   return `mcp__${serverName}__${rawToolName}`

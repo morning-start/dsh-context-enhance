@@ -65,7 +65,7 @@ test('state: hub state reflects the catalog providers and exposes no contract ve
     pipelines: toolPipelines,
   })
   const state = hub.state()
-  assert.deepEqual(state.providers.map(provider => provider.id).sort(), ['codegraph', 'context-mode', 'deepwiki', 'serena', 'sidegraph'])
+  assert.deepEqual(state.providers.map(provider => provider.id).sort(), ['codegraph', 'context-mode', 'context7', 'deepwiki', 'serena', 'sidegraph'])
   assert.equal(state.storage, 'memory')
 })
 

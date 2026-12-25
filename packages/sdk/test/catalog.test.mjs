@@ -6,20 +6,23 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadCatalog } from '../src/catalog.js'
 import { buildSkillRegistration } from '../src/skills.js'
+import { buildMcpEntry } from '../src/scopes/shared.js'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 
-test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, and DeepWiki with their skills', () => {
+test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, DeepWiki, and Context7 with their skills', () => {
   const { providers, problems } = loadCatalog(root)
   assert.deepEqual(problems, [])
   const codegraph = providers.find(provider => provider.id === 'codegraph')
   const sidegraph = providers.find(provider => provider.id === 'sidegraph')
   const serena = providers.find(provider => provider.id === 'serena')
   const deepwiki = providers.find(provider => provider.id === 'deepwiki')
+  const context7 = providers.find(provider => provider.id === 'context7')
   assert.ok(codegraph)
   assert.ok(sidegraph)
   assert.ok(serena)
   assert.ok(deepwiki)
+  assert.ok(context7)
   assert.equal(codegraph.serverName, 'codegraph')
   assert.deepEqual(codegraph.skills.map(skill => skill.name), ['codegraph-explore'])
   assert.equal(sidegraph.skills.length, 14)
@@ -60,6 +63,38 @@ test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, and Deep
   assert.equal(deepwiki.mcp.url, 'https://mcp.deepwiki.com/mcp')
   assert.equal(deepwiki.mcp.command, undefined)
   assert.deepEqual(deepwiki.skills.map(skill => skill.name), ['deepwiki-usage'])
+
+  assert.equal(context7.scope, 'global')
+  assert.equal(context7.category, 'augment')
+  assert.equal(context7.serverName, 'context7')
+  assert.equal(context7.mcp.transport, 'streamable-http')
+  assert.equal(context7.mcp.url, 'https://mcp.context7.com/mcp')
+  assert.equal(context7.mcp.command, undefined)
+  assert.deepEqual(context7.skills.map(skill => skill.name), ['context7-usage'])
+})
+
+test('hyphenated MCP tool placeholders and hosted credential templates are preserved', () => {
+  const { providers } = loadCatalog(root)
+  const context7 = providers.find(provider => provider.id === 'context7')
+  const built = buildSkillRegistration(context7, context7.skills[0], 'ctx-test')
+  assert.match(built.content, /mcp__ctx-test__resolve-library-id/)
+  assert.match(built.content, /mcp__ctx-test__query-docs/)
+  assert.doesNotMatch(built.content, /\{\{tool:/)
+
+  const entry = buildMcpEntry({
+    mcp: {
+      transport: 'streamable-http',
+      url: 'https://example.test/mcp',
+      headers: { Authorization: 'Bearer ${credential:EXAMPLE_TOKEN}' },
+      expandTemplates: true,
+    },
+  })
+  assert.deepEqual(entry, {
+    transport: 'streamable-http',
+    url: 'https://example.test/mcp',
+    headers: { Authorization: 'Bearer ${credential:EXAMPLE_TOKEN}' },
+    expandTemplates: true,
+  })
 })
 
 test('tool placeholders and the sidegraph runtime note are resolved against the actual server name', () => {

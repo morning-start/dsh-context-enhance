@@ -1,0 +1,27 @@
+{
+  "id": "context7",
+  "name": "Context7",
+  "description": {
+    "en": "Hosted MCP for up-to-date library documentation and code examples: resolve a library name to its Context7 ID, then query version-aware docs.",
+    "zh": "托管式 MCP：查询最新的库文档与代码示例，先把库名解析为 Context7 ID，再按版本与语言查询文档。"
+  },
+  "homepage": "https://github.com/upstash/context7",
+  "serverName": "context7",
+  "requirements": {
+    "en": "Free hosted MCP at https://mcp.context7.com/mcp; no local installation or credentials required. An API key is optional for higher rate limits; Context7 also documents OAuth at /mcp/oauth. Requires network access.",
+    "zh": "mcp.context7.com/mcp 上的免费托管 MCP，无需本地安装或凭据。API key 为可选项，用于更高限额；Context7 另提供 /mcp/oauth 的 OAuth 接入说明。需要网络访问。"
+  },
+  "category": "augment",
+  "mcp": {
+    "transport": "streamable-http",
+    "url": "https://mcp.context7.com/mcp",
+    "startupTimeoutMs": 60000,
+    "toolCallTimeoutMs": 120000,
+    "toolLoading": "eager"
+  },
+  "skills": {
+    "dir": "skills",
+    "namePrefix": "context7-"
+  },
+  "scope": "global"
+}

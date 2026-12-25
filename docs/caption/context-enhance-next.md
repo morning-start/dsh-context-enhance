@@ -10,7 +10,7 @@
 
 - [x] 1. 失败 MCP 连接自动退避重试：仅在 `phase=failed` 且可重试（非 waiting-credentials / waiting-authorization）时调度，有限次数，禁用/关闭清理，并补测试 | check: `pnpm test`（含新测试） + `pnpm run check` — entry 1
 - [x] 2. 新增 DeepWiki Provider（`providers/deepwiki`：global streamable-http、augment、无凭据 + skill），catalog/check 覆盖 | check: `pnpm run check && pnpm test` — entry 3
-- [ ] 3. 新增 Context7 Provider（`providers/context7`：global streamable-http、augment、API key 可选/headers 凭据说明 + skill） | deps: 2 | check: `pnpm run check && pnpm test`
+- [x] 3. 新增 Context7 Provider（`providers/context7`：global streamable-http、augment、API key 可选/headers 凭据说明 + skill） | deps: 2 | check: `pnpm run check && pnpm test` — entry 4
 - [x] 4. Sidegraph 启用 `toolLoading: "on-demand"`，14 个技能/文档说明先 `load_tools`，记录真实宿主验证结果 | check: `pnpm run check && pnpm test` + 宿主探测 — entry 2
 - [ ] 5. 支持 skill-only Provider（无 MCP 声明）并加入 `context-engineering` skill pack，catalog/check 通过 | deps: 1 | check: `pnpm run check && pnpm test`
 - [ ] 6. guard Provider：按上游可验证性在 Semgrep / ast-grep 中二选一实现，或记录上游不可验证并延后 | check: `pnpm run check && pnpm test` + 上游探测
@@ -47,3 +47,11 @@
 - Did: 新增 `providers/deepwiki/**`；更新 `packages/sdk/test/catalog.test.mjs`、`packages/sdk/test/contracts.test.mjs`、`README.md`。
 - Evidence: `node tmp/probe-deepwiki-mcp.mjs` 返回上述工具与 schema（宿主 `initialize`/`tools/list` 成功）；`pnpm run check` → exit 0，`OK: 5 providers, 18 skills`；`pnpm test` → 133 pass / 0 fail。
 - Outcome: done（真实 DSH 会话中的 DeepWiki 工具调用未跑；已直接验证远程 MCP 的 initialize/tools/list）。
+
+## 4. 新增 Context7 Provider 与 hosted 凭据/占位符支持
+
+- Saw: Context7 文档给出 `https://mcp.context7.com/mcp`（OAuth 可选 `/mcp/oauth`），工具 `resolve-library-id` / `query-docs`；直接向 `/mcp` 发 `initialize`/`tools/list` 返回 200、`serverInfo.version=4.9.20`，无凭据也能列出工具与 schema（`resolve-library-id`: `libraryName`+`query`；`query-docs`: `libraryId`+`query`，可选 `version`/`language`）。现有 `{{tool:...}}` 只匹配 `[A-Za-z0-9_]+`，不能处理带连字符的 Context7 工具名；`MCP_ENTRY_KEYS` 未透传 DSH mcp-client 的 `expandTemplates`，hosted 的 `${credential:REF}` headers 无法从 Provider manifest 生效。
+- Decided: 新增 keyless 的 `providers/context7`（`global`、`augment`、`streamable-http`、`eager`、无 headers）与 `context7-usage` 技能；扩展占位符语法为 `[A-Za-z0-9_.-]+`；把 `expandTemplates` 加入 `MCP_ENTRY_KEYS`，并在 `docs/PROVIDERS.md` 说明 `${credential:REF}` 的凭据方式（凭据不进 `provider.json`，可选 key 不强制）。Context7 保持匿名可用，不把可选 key 变成必需条件。
+- Did: 新增 `providers/context7/provider.json`、`providers/context7/skills/usage/SKILL.md`；改 `packages/sdk/src/skills.js`、`packages/sdk/src/scopes/shared.js`；更新 `README.md`、`docs/PROVIDERS.md`；更新 `catalog.test.mjs` / `contracts.test.mjs` 并新增连字符占位符与 `expandTemplates` 透传测试。
+- Evidence: `node tmp/probe-context7-mcp.mjs` → init 200，工具 schema 与上述一致；`pnpm run check` → exit 0，`OK: 6 providers, 19 skills`；`pnpm test` → 134 pass / 0 fail。
+- Outcome: done（Context7 仅直接验证 initialize/tools/list；未在真实 DSH 会话中调用 `query-docs`，也未配置 API key/OAuth；真实调用记入未验证项）。

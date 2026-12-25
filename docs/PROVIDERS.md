@@ -105,12 +105,17 @@ Host / Client 代码。**
 | `transport` | `"stdio"` 或 `"streamable-http"`（必填；`project` / `session` 只支持 stdio） |
 | `command` / `args` / `env` / `cwd` | stdio：命令、参数、附加环境变量、工作目录（`project` 时 `cwd` 由插件覆盖为项目根） |
 | `url` / `headers` | streamable-http：端点与请求头 |
+| `expandTemplates` | 允许 DSH mcp-client 在字符串中解析 `${credential:REF}` 模板（常见于 hosted 的 `headers`）；凭据由宿主凭据缝提供，缺失时会停在 waiting-credentials，不写进 `provider.json` |
 | `startupTimeoutMs` | 启动 + 首次工具同步的预算；慢启动的运行时（如 `uvx` 首次下载）要调大 |
 | `toolCallTimeoutMs` / `closeTimeoutMs` | 单次工具调用 / 关闭预算（毫秒） |
 | `toolLoading` | `"eager"`（默认，所有工具都进上下文）或 `"on-demand"`（先 `mcp__<server>__load_tools` 加载） |
 | `reconnect` | MCP 客户端重连策略对象，透传 |
 
 `cwd` 里不要写机器相关的绝对路径。项目级的 `cwd` 由会话工作目录解析，不要在清单里写死。
+
+hosted Provider 的凭据不要写进 `provider.json`。如果某个端点需要 API key，可在 `headers`
+里使用 `${credential:REF}`，并开启 `expandTemplates: true`，由宿主凭据缝在运行时解析；
+不需要凭据的每个 Provider 应保持无 `headers` 或空凭据，避免把可选 key 变成必需条件。
 
 ### `toolPipeline` 与 `tools.deny`
 
@@ -141,6 +146,7 @@ MCP 未就绪时按 fail-open 处理（保留原工具结果）。`tools.deny` �
   `mcp__<实际 serverName>__<原始工具名>`；`{{server}}` 替换为实际 serverName（适合写
   `mcp__{{server}}__<tool>` 这类通用前缀说明）。例如：
   `Call \`{{tool:codegraph_explore}}\`` → `Call \`mcp__codegraph__codegraph_explore\``。
+  原始工具名允许字母、数字、`_`、`-`、`.`（例如 Context7 的 `resolve-library-id`）。
 - 每个技能注册为 `source: "bundled"`、`provider: "context-enhance"`、模型与用户都可调用，
   `resourceBase` 指向其技能目录（模型会被告知相对路径以该目录为基准解析）。
 - 全局 Provider 的技能注册在全局层；项目级技能的注册上下文是以该 Agent 为 scope key 的

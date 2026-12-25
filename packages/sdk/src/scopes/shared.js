@@ -17,6 +17,7 @@ export const MAX_INSTANCE_NAME = 32
 /** MCP entry fields copied from the provider manifest. */
 const MCP_ENTRY_KEYS = [
   'transport', 'command', 'args', 'env', 'cwd', 'url', 'headers',
+  'expandTemplates',
   'toolCallTimeoutMs', 'startupTimeoutMs', 'closeTimeoutMs', 'toolLoading',
   'catalogDescriptionMaxLength', 'reconnect',
 ]
