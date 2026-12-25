@@ -173,7 +173,7 @@ function formatCancel(result) {
 export function createEnhanceCommand(hub) {
   return {
     name: 'enhance',
-    description: '初始化当前项目的上下文增强功能（CodeGraph / Serena / Sidegraph）',
+    description: '初始化当前项目的上下文增强功能（按已启用的 Provider）',
     input: { hint: '[init|status|retry|cancel] [provider ...] [--refresh]' },
     async handler(invocation) {
       const agent = invocation?.agent

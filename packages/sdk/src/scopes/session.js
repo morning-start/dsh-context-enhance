@@ -4,7 +4,7 @@
  * One MCP instance per live DSH session (Agent). It starts on the session's
  * first model turn, uses the session working directory as cwd, and stops when
  * the session is disposed. This is the right scope for providers whose state
- * is keyed by a process-local session id (for example context-mode without a
+ * is keyed by a process-local session id (for a provider without a
  * native DSH adapter): sharing one process across sessions would mix state.
  *
  * Instances are host-registered MCP servers, so their tools are visible from

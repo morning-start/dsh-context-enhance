@@ -11,8 +11,7 @@ import { join } from 'node:path'
 import { parseFrontmatter } from './frontmatter.js'
 import { defaultScopeDefinitions, resolveScope } from './scopes/index.js'
 import { categoryIds, riskIds } from './taxonomy.js'
-import { toolPipelineIds } from './pipelines/index.js'
-import { bootstrapIds } from './bootstrap/definitions.js'
+import { LIFECYCLE_ID_PATTERN } from './kit/contracts/lifecycle.js'
 
 export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
 export const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
@@ -130,8 +129,8 @@ function loadProvider(providerDir, id) {
     throw new Error(`provider "${id}" risks must be an array of: ${riskIds.join(', ')}`)
   }
   const toolPipeline = manifest.toolPipeline
-  if (toolPipeline !== undefined && (typeof toolPipeline !== 'string' || !toolPipelineIds.includes(toolPipeline))) {
-    throw new Error(`provider "${id}" toolPipeline must be one of: ${toolPipelineIds.join(', ')}`)
+  if (toolPipeline !== undefined && (typeof toolPipeline !== 'string' || !LIFECYCLE_ID_PATTERN.test(toolPipeline))) {
+    throw new Error(`provider "${id}" toolPipeline must be a lowercase pipeline id (letters, digits, "-")`)
   }
   const tools = manifest.tools ?? {}
   if (tools === null || typeof tools !== 'object' || Array.isArray(tools)) {
@@ -143,8 +142,8 @@ function loadProvider(providerDir, id) {
   }
 
   const bootstrap = manifest.bootstrap
-  if (bootstrap !== undefined && (typeof bootstrap !== 'string' || !bootstrapIds.includes(bootstrap))) {
-    throw new Error(`provider "${id}" bootstrap must be one of: ${bootstrapIds.join(', ')}`)
+  if (bootstrap !== undefined && (typeof bootstrap !== 'string' || !LIFECYCLE_ID_PATTERN.test(bootstrap))) {
+    throw new Error(`provider "${id}" bootstrap must be a lowercase lifecycle id (letters, digits, "-")`)
   }
   const skills = loadSkills(providerDir, id, manifest)
 

@@ -35,8 +35,15 @@ export function normalizeProjectManifest(manifest, id) {
     throw new Error(`provider "${id}" uses project scope, which requires the stdio transport`)
   }
   const projectRoot = typeof manifest.projectRoot === 'string' ? manifest.projectRoot : 'cwd'
-  if (!['cwd', 'git', 'serena'].includes(projectRoot)) {
-    throw new Error(`provider "${id}" projectRoot must be "cwd", "git" or "serena"`)
+  if (!['cwd', 'git', 'markers'].includes(projectRoot)) {
+    throw new Error(`provider "${id}" projectRoot must be "cwd", "git" or "markers"`)
+  }
+  if (projectRoot === 'markers') {
+    const markers = manifest.rootMarkers
+    if (!Array.isArray(markers) || markers.length === 0 || markers.some(marker => typeof marker !== 'string' || marker.trim() === '')) {
+      throw new Error(`provider "${id}" rootMarkers must be a non-empty array of relative paths when projectRoot is "markers"`)
+    }
+    return { projectRoot, rootMarkers: [...markers] }
   }
   return { projectRoot }
 }

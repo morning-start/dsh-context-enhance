@@ -9,7 +9,7 @@
  */
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { HubError } from './hub.js'
+import { ErrorCodes, HubError, toFailure } from './errors.js'
 
 export const API_PREFIX = '/api/context-enhance'
 const MAX_BODY_BYTES = 64 * 1024
@@ -35,7 +35,7 @@ async function readJsonBody(req) {
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     total += buffer.length
-    if (total > MAX_BODY_BYTES) throw new HubError('BODY_TOO_LARGE', '请求体过大', 413)
+    if (total > MAX_BODY_BYTES) throw new HubError(ErrorCodes.BODY_TOO_LARGE, '请求体过大', 413)
     chunks.push(buffer)
   }
   const text = Buffer.concat(chunks).toString('utf8').trim()
@@ -47,7 +47,7 @@ async function readJsonBody(req) {
     }
     return value
   } catch {
-    throw new HubError('INVALID_JSON', '请求体不是合法的 JSON 对象', 400)
+    throw new HubError(ErrorCodes.INVALID_JSON, '请求体不是合法的 JSON 对象', 400)
   }
 }
 
@@ -63,13 +63,13 @@ function sameOrigin(req) {
 
 function rootFromBody(body) {
   if (typeof body.root !== 'string' || body.root.trim() === '') {
-    throw new HubError('INVALID_ROOT', 'root 必须是非空字符串', 400)
+    throw new HubError(ErrorCodes.INVALID_ROOT, 'root 必须是非空字符串', 400)
   }
   const absolute = resolve(body.root)
   let stats
   try { stats = statSync(absolute) } catch { stats = undefined }
   if (stats === undefined || !stats.isDirectory()) {
-    throw new HubError('ROOT_NOT_FOUND', `项目目录不存在：${absolute}`, 400)
+    throw new HubError(ErrorCodes.ROOT_NOT_FOUND, `项目目录不存在：${absolute}`, 400)
   }
   return absolute
 }
@@ -77,7 +77,7 @@ function rootFromBody(body) {
 function providerIdsFromBody(body) {
   if (body.providerIds === undefined) return undefined
   if (!Array.isArray(body.providerIds) || body.providerIds.some(id => typeof id !== 'string' || id === '')) {
-    throw new HubError('INVALID_PROVIDER', 'providerIds 必须是字符串数组', 400)
+    throw new HubError(ErrorCodes.INVALID_PROVIDER, 'providerIds 必须是字符串数组', 400)
   }
   return body.providerIds
 }
@@ -92,7 +92,7 @@ export async function handleApiRequest(req, res, hub) {
   try {
     url = new URL(req.url ?? '/', 'http://dsh.internal')
   } catch {
-    fail(res, 400, 'BAD_URL', '无法解析请求地址')
+    fail(res, 400, ErrorCodes.BAD_URL, '无法解析请求地址')
     return
   }
   let sub = url.pathname.startsWith(API_PREFIX) ? url.pathname.slice(API_PREFIX.length) : url.pathname
@@ -100,33 +100,33 @@ export async function handleApiRequest(req, res, hub) {
 
   if (sub === '/state') {
     if (req.method !== 'GET') {
-      fail(res, 405, 'METHOD_NOT_ALLOWED', '只支持 GET', { allow: 'GET' })
+      fail(res, 405, ErrorCodes.METHOD_NOT_ALLOWED, '只支持 GET', { allow: 'GET' })
       return
     }
     try {
       sendJson(res, 200, { ok: true, value: hub.state() })
     } catch (error) {
-      fail(res, 500, 'STATE_FAILED', error instanceof Error ? error.message : String(error))
+      fail(res, 500, ErrorCodes.STATE_FAILED, error instanceof Error ? error.message : String(error))
     }
     return
   }
 
   const actions = new Set(['/toggle', '/retry', '/limits', '/init', '/cancel'])
   if (!actions.has(sub)) {
-    fail(res, 404, 'NOT_FOUND', '未知的接口')
+    fail(res, 404, ErrorCodes.NOT_FOUND, '未知的接口')
     return
   }
   if (req.method !== 'POST') {
-    fail(res, 405, 'METHOD_NOT_ALLOWED', '只支持 POST', { allow: 'POST' })
+    fail(res, 405, ErrorCodes.METHOD_NOT_ALLOWED, '只支持 POST', { allow: 'POST' })
     return
   }
   if (!sameOrigin(req)) {
-    fail(res, 403, 'ORIGIN_NOT_ALLOWED', '只接受同源请求')
+    fail(res, 403, ErrorCodes.ORIGIN_NOT_ALLOWED, '只接受同源请求')
     return
   }
   const contentType = String(req.headers['content-type'] ?? '').toLowerCase()
   if (!contentType.startsWith('application/json')) {
-    fail(res, 415, 'CONTENT_TYPE', '请使用 application/json')
+    fail(res, 415, ErrorCodes.CONTENT_TYPE, '请使用 application/json')
     return
   }
   try {
@@ -152,11 +152,8 @@ export async function handleApiRequest(req, res, hub) {
     } else value = await hub.setLimits(body)
     sendJson(res, 200, { ok: true, value })
   } catch (error) {
-    if (error instanceof HubError) {
-      fail(res, error.status, error.code, error.message)
-    } else {
-      fail(res, 500, 'INTERNAL', error instanceof Error ? error.message : String(error))
-    }
+    const failure = toFailure(error)
+    fail(res, failure.status, failure.code, failure.message)
   }
 }
 

@@ -16,30 +16,18 @@
  * state. A new loading policy is a new strategy module + registry entry; a new
  * provider only needs a manifest with an existing `scope`.
  */
-import { HubError } from './errors.js'
+import { HubError, ErrorCodes } from './errors.js'
+import { LIMIT_SPECS, limitsOf as limitsFromConfig, validateLimits } from './limits.js'
 import { defaultScopeDefinitions, resolveScope } from './scopes/index.js'
 import { DEFAULT_IDLE_TTL_MS, buildMcpEntry, messageOf, readSessionId } from './scopes/shared.js'
 import { categoryView, riskView } from './taxonomy.js'
-import { getToolPipeline } from './pipelines/index.js'
-import { runContextModeHook } from './pipelines/context-mode-hooks.js'
 import { createLifecycleService } from './lifecycle/service.js'
 import { randomUUID } from 'node:crypto'
+import { isProviderPack, packToProvider } from './integration/provider-pack.js'
 
 export const ROW_ID = 'dsh-context-enhance'
 export { HubError }
-
-/** Tunable limits: bounds, defaults and labels shared by Config, state and the HTTP API. */
-export const LIMIT_SPECS = {
-  readDenyBytes: { min: 1024, max: 1048576, default: 16 * 1024 },
-  replaceTriggerBytes: { min: 256, max: 1048576, default: 4 * 1024 },
-  idleTtlMinutes: { min: 1, max: 1440, default: 5 },
-}
-
-function limitValue(config, key) {
-  const spec = LIMIT_SPECS[key]
-  const raw = readRef(config[key])
-  return typeof raw === 'number' && Number.isFinite(raw) && raw >= spec.min && raw <= spec.max ? raw : spec.default
-}
+export { LIMIT_SPECS }
 
 /** Message injected into the next model step (user role, own source kind). */
 function injectedMessage(text, providerId) {
@@ -63,6 +51,10 @@ function readRef(value) {
  *   DSH's scoped-context minter (`createScope` from @deepseek-ai/dsh-scope).
  * @param {Array<{id: string, create: Function}>} [options.scopeDefinitions]
  *   Loading strategies available to this hub. Defaults to the built-ins.
+ * @param {Array<object>|Map<string, object>} [options.pipelines] Tool-pipeline
+ *   adapters injected by the host bundle (keyed by `adapter.id`).
+ * @param {Function} [options.runHook] Pipeline hook runner (host-injected);
+ *   defaults to a no-op returning an empty string.
  * @param {object} [options.bootstrap] Provider auto-init service (src/bootstrap).
  *   When omitted (unit tests, older hosts) providers start exactly as before.
  * @param {object} [options.setupDomain] Domain spec from defineDomain(...), built
@@ -71,12 +63,13 @@ function readRef(value) {
 export function createHub({
   ctx,
   config,
-  providers,
+  providers = [],
   problems = [],
   version = '0.0.0',
   idleTtlMs,
   createScope,
   scopeDefinitions = defaultScopeDefinitions,
+  pipelines = [],
   runHook,
   bootstrap,
   setupDomain,
@@ -86,6 +79,23 @@ export function createHub({
 
   let closed = false
   let chain = Promise.resolve()
+  let started = false
+
+  /**
+   * Registered providers in display order. Mutated in place on runtime
+   * registration because scopes and the lifecycle service hold this array.
+   */
+  const providerList = []
+  const removedProviders = new Set()
+  /** scope id -> live provider array handed to that scope's strategy (holds tombstones after unregister). */
+  const scopeProviders = new Map()
+  const pipelineRegistry = new Map()
+  for (const adapter of pipelines instanceof Map ? pipelines.values() : pipelines) {
+    if (adapter !== null && typeof adapter === 'object' && typeof adapter.id === 'string' && adapter.id !== '') {
+      pipelineRegistry.set(adapter.id, adapter)
+    }
+  }
+  const pipelineOf = id => pipelineRegistry.get(id)
 
   function warn(...args) {
     try {
@@ -94,13 +104,9 @@ export function createHub({
     } catch { /* logging must never break a toggle */ }
   }
 
-  const enabledOf = id => readRef(config.enabled)?.[id] === true
-  const providerOf = id => providers.find(provider => provider.id === id)
-  const limitsOf = () => ({
-    readDenyBytes: limitValue(config, 'readDenyBytes'),
-    replaceTriggerBytes: limitValue(config, 'replaceTriggerBytes'),
-    idleTtlMinutes: limitValue(config, 'idleTtlMinutes'),
-  })
+  const enabledOf = id => !removedProviders.has(id) && readRef(config.enabled)?.[id] === true
+  const providerOf = id => providerList.find(provider => provider.id === id)
+  const limitsOf = () => limitsFromConfig(config)
   const effectiveIdleTtlMs = () => (typeof idleTtlMs === 'number' ? idleTtlMs : limitsOf().idleTtlMinutes * 60_000)
 
   /** Names of the tools currently visible from the global (unscoped) tool registry. */
@@ -135,11 +141,35 @@ export function createHub({
 
   const definitions = [...scopeDefinitions]
   const knownScopes = new Map(definitions.map(definition => [definition.id, definition]))
-  providers = providers.map(provider => {
-    const scope = resolveScope(provider.scope, provider.id, definitions)
-    if (!knownScopes.has(scope)) throw new Error(`provider "${provider.id}" uses unregistered scope "${scope}"`)
-    return scope === provider.scope ? provider : { ...provider, scope }
-  })
+  for (const definition of definitions) scopeProviders.set(definition.id, [])
+
+  /** Packs (from the integration layer) become provider records; plain manifests pass through. */
+  function prepareProvider(input) {
+    if (isProviderPack(input)) return packToProvider(input)
+    return input
+  }
+
+  function addProvider(input) {
+    const prepared = prepareProvider(input)
+    if (prepared === null || typeof prepared !== 'object' || typeof prepared.id !== 'string' || prepared.id === '') {
+      throw new TypeError('registerProvider expects a provider pack or manifest with an id')
+    }
+    if (providerList.some(candidate => candidate.id === prepared.id)) {
+      throw new Error(`provider "${prepared.id}" is already registered`)
+    }
+    const scope = resolveScope(prepared.scope, prepared.id, definitions)
+    if (!knownScopes.has(scope)) throw new Error(`provider "${prepared.id}" uses unregistered scope "${scope}"`)
+    const provider = scope === prepared.scope ? prepared : { ...prepared, scope }
+    providerList.push(provider)
+    if (provider.runtime?.kind === 'external') return provider
+    const scoped = scopeProviders.get(scope)
+    const existing = scoped.findIndex(candidate => candidate.id === provider.id)
+    if (existing >= 0) scoped[existing] = provider
+    else scoped.push(provider)
+    return provider
+  }
+
+  for (const input of providers ?? []) addProvider(input)
 
   // ------------------------------------------------------- tool pipelines
 
@@ -183,7 +213,7 @@ export function createHub({
 
   function attachCapabilities(agent, provider, info) {
     if (typeof provider.toolPipeline !== 'string') return
-    const adapter = getToolPipeline(provider.toolPipeline)
+    const adapter = pipelineOf(provider.toolPipeline)
     if (adapter === undefined) {
       warn(`[context-enhance] unknown tool pipeline "${provider.toolPipeline}" for ${provider.id}`)
       return
@@ -230,7 +260,7 @@ export function createHub({
     const cwd = attachment.instance.cwd
     const sessionId = readSessionId(agent)
     const serverName = attachment.instance.serverName
-    const run = typeof runHook === 'function' ? runHook : runContextModeHook
+    const run = typeof runHook === 'function' ? runHook : async () => ''
     return (event, fields) => run({ event, fields, cwd, sessionId, serverName, signal })
   }
 
@@ -457,7 +487,7 @@ export function createHub({
     }
     const strategy = definition.create({
       host,
-      providers: providers.filter(provider => provider.scope === definition.id),
+      providers: scopeProviders.get(definition.id),
     })
     if (strategy === null || typeof strategy !== 'object' || typeof strategy.view !== 'function') {
       throw new Error(`scope "${definition.id}" factory did not return a strategy with view()`)
@@ -473,7 +503,7 @@ export function createHub({
   projectInit = hasBootstrap
     ? createLifecycleService({
       ctx,
-      providers,
+      providers: providerList,
       bootstrap,
       isEnabled: enabledOf,
       getStorage: () => {
@@ -486,7 +516,7 @@ export function createHub({
 
   function requireProjectInit() {
     if (projectInit === undefined) {
-      throw new HubError('INIT_UNAVAILABLE', '当前宿主没有可用的初始化服务', 503)
+      throw new HubError(ErrorCodes.INIT_UNAVAILABLE, '当前宿主没有可用的初始化服务', 503)
     }
     return projectInit
   }
@@ -618,7 +648,8 @@ export function createHub({
   // ------------------------------------------------------------------ views
 
   function providerBase(provider) {
-    const strategy = strategyFor(provider)
+    const external = provider.runtime?.kind === 'external'
+    const strategy = external ? undefined : strategyFor(provider)
     return {
       id: provider.id,
       scope: provider.scope,
@@ -638,7 +669,7 @@ export function createHub({
       stats: pipelineStats(provider.id),
       // Badge + loading copy are owned by the scope strategy, so a new loading
       // mode (or a provider using it) gets its labels without Client edits.
-      presentation: strategy.presentation ?? null,
+      presentation: strategy?.presentation ?? null,
     }
   }
 
@@ -690,12 +721,18 @@ export function createHub({
       storage: projectInit !== undefined && typeof projectInit.storageMode === 'function' ? projectInit.storageMode() : 'memory',
       setups,
       tools: toolStates,
-      providers: providers.map(provider => ({
-        ...providerBase(provider),
-        ...strategyFor(provider).view(provider, { byName, tools }),
-        bootstrap: enabledOf(provider.id) ? bootstrapView(provider.id) : null,
-        setup: enabledOf(provider.id) ? setupSummary(provider.id, setups) : null,
-      })),
+      providers: providerList.map(provider => {
+        const external = provider.runtime?.kind === 'external'
+        const scopeView = external
+          ? { phase: enabledOf(provider.id) ? 'ready' : 'off', toolCount: null, message: null }
+          : strategyFor(provider).view(provider, { byName, tools })
+        return {
+          ...providerBase(provider),
+          ...scopeView,
+          bootstrap: enabledOf(provider.id) ? bootstrapView(provider.id) : null,
+          setup: enabledOf(provider.id) ? setupSummary(provider.id, setups) : null,
+        }
+      }),
       problems: problems.map(problem => ({ id: problem.id, message: problem.message })),
     }
   }
@@ -706,26 +743,68 @@ export function createHub({
     let settings
     try { settings = ctx.get('settings') } catch { settings = undefined }
     if (settings === undefined || settings === null || typeof settings.update !== 'function') {
-      throw new HubError('SETTINGS_UNAVAILABLE', '当前宿主没有可用的设置服务，无法保存', 503)
+      throw new HubError(ErrorCodes.SETTINGS_UNAVAILABLE, '当前宿主没有可用的设置服务，无法保存', 503)
     }
     return settings
   }
 
   function requireProvider(id) {
-    if (typeof id !== 'string' || id === '') throw new HubError('INVALID_PROVIDER', '缺少 provider id', 400)
+    if (typeof id !== 'string' || id === '') throw new HubError(ErrorCodes.INVALID_PROVIDER, '缺少 provider id', 400)
     const provider = providerOf(id)
-    if (provider === undefined) throw new HubError('UNKNOWN_PROVIDER', `未知的 provider：${id}`, 404)
+    if (provider === undefined) throw new HubError(ErrorCodes.UNKNOWN_PROVIDER, `未知的 provider：${id}`, 404)
     return provider
+  }
+
+  /**
+   * Register a provider pack (or a plain provider manifest) at runtime. Returns
+   * an idempotent disposer. Built-in providers in this bundle go through the
+   * same path, so third-party packs are not a second-class route.
+   */
+  function registerProvider(input) {
+    const provider = addProvider(input)
+    removedProviders.delete(provider.id)
+    if (started) void reconcile()
+    return () => unregisterProvider(provider.id)
+  }
+
+  /**
+   * Remove a provider registration. Its tasks are cancelled; the scope
+   * strategies see a tombstone whose switch reads false, so reconcile/unload
+   * releases its MCP instances and skills on the next pass.
+   */
+  function unregisterProvider(id) {
+    const index = providerList.findIndex(provider => provider.id === id)
+    if (index < 0) return false
+    providerList.splice(index, 1)
+    removedProviders.add(id)
+    if (hasBootstrap && typeof bootstrap.cancel === 'function') {
+      try { bootstrap.cancel(id) } catch (error) { warn(`[context-enhance] bootstrap cancel failed for ${id}: ${messageOf(error)}`) }
+    }
+    if (started) void reconcile()
+    return true
+  }
+
+  /** Readiness gate for a provider + root (used by external integrations). */
+  function ensureReady(providerId, root, agent) {
+    const provider = requireProvider(providerId)
+    return requireProjectInit().ensure(provider, root, agent)
+  }
+
+  /** Read-only setup state for one provider + root. */
+  function setupStatus(providerId, root) {
+    requireProvider(providerId)
+    const result = requireProjectInit().status({ providerIds: [providerId], root })
+    return result.results[0] ?? null
   }
 
   async function setEnabled(id, enabled) {
     requireProvider(id)
-    if (typeof enabled !== 'boolean') throw new HubError('INVALID_ENABLED', 'enabled 必须是布尔值', 400)
+    if (typeof enabled !== 'boolean') throw new HubError(ErrorCodes.INVALID_ENABLED, 'enabled 必须是布尔值', 400)
     const settings = requireSettings()
     try {
       await settings.update(ROW_ID, { enabled: { [id]: enabled } })
     } catch (error) {
-      throw new HubError('WRITE_FAILED', `保存失败：${messageOf(error)}`, 500)
+      throw new HubError(ErrorCodes.WRITE_FAILED, `保存失败：${messageOf(error)}`, 500)
     }
     await reconcile()
     return state()
@@ -733,12 +812,13 @@ export function createHub({
 
   async function retry(id) {
     const provider = requireProvider(id)
-    if (!enabledOf(id)) throw new HubError('NOT_ENABLED', '该 provider 尚未开启', 400)
+    if (!enabledOf(id)) throw new HubError(ErrorCodes.NOT_ENABLED, '该 provider 尚未开启', 400)
+    const external = provider.runtime?.kind === 'external'
     if (hasBootstrap && typeof bootstrap.retryProvider === 'function') {
       // Restart failed/skipped/manual-install initializations first; the
       // strategy's retry below re-activates sessions and picks the new gate up.
       let agent
-      try { agent = strategyFor(provider).primaryAgent?.(provider) } catch { agent = undefined }
+      try { agent = external ? undefined : strategyFor(provider).primaryAgent?.(provider) } catch { agent = undefined }
       let routed = false
       if (projectInit !== undefined && typeof provider.bootstrap === 'string') {
         const roots = projectInit.knownRoots(provider.id)
@@ -753,17 +833,19 @@ export function createHub({
           }
         }
       }
-      if (!routed) {
+      if (!routed && !external) {
         try { bootstrap.retryProvider(provider.id, agent) } catch (error) {
           warn(`[context-enhance] bootstrap retry failed for ${provider.id}: ${messageOf(error)}`)
         }
       }
     }
-    try {
-      await strategyFor(provider).retry(provider)
-    } catch (error) {
-      if (error instanceof HubError) throw error
-      throw new HubError('RETRY_FAILED', `重试失败：${messageOf(error)}`, 500)
+    if (!external) {
+      try {
+        await strategyFor(provider).retry(provider)
+      } catch (error) {
+        if (error instanceof HubError) throw error
+        throw new HubError(ErrorCodes.RETRY_FAILED, `重试失败：${messageOf(error)}`, 500)
+      }
     }
     return state()
   }
@@ -771,23 +853,20 @@ export function createHub({
   /** Persist tuning limits (thresholds + idle TTL). All keys are optional. */
   async function setLimits(patch) {
     if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
-      throw new HubError('INVALID_LIMITS', 'limits 必须是对象', 400)
+      throw new HubError(ErrorCodes.INVALID_LIMITS, 'limits 必须是对象')
     }
-    const next = {}
-    for (const [key, spec] of Object.entries(LIMIT_SPECS)) {
-      if (patch[key] === undefined) continue
-      const value = Number(patch[key])
-      if (!Number.isInteger(value) || value < spec.min || value > spec.max) {
-        throw new HubError('INVALID_LIMITS', `${key} 必须是 ${spec.min} 到 ${spec.max} 之间的整数`, 400)
-      }
-      next[key] = value
+    const checked = validateLimits(patch)
+    if (!checked.ok) {
+      if (checked.key === null) throw new HubError(ErrorCodes.INVALID_LIMITS, '没有可保存的设置项')
+      const spec = LIMIT_SPECS[checked.key]
+      throw new HubError(ErrorCodes.INVALID_LIMITS, `${checked.key} 必须是 ${spec.min} 到 ${spec.max} 之间的整数`)
     }
-    if (Object.keys(next).length === 0) throw new HubError('INVALID_LIMITS', '没有可保存的设置项', 400)
+    const next = checked.value
     const settings = requireSettings()
     try {
       await settings.update(ROW_ID, next)
     } catch (error) {
-      throw new HubError('WRITE_FAILED', `保存失败：${messageOf(error)}`, 500)
+      throw new HubError(ErrorCodes.WRITE_FAILED, `保存失败：${messageOf(error)}`, 500)
     }
     await reconcile()
     return state()
@@ -814,6 +893,7 @@ export function createHub({
   }
 
   function start() {
+    started = true
     if (projectInit !== undefined && typeof projectInit.hydrate === 'function') {
       try { void Promise.resolve(projectInit.hydrate()).catch(error => warn(`[context-enhance] setup ledger hydrate failed: ${messageOf(error)}`)) } catch (error) {
         warn(`[context-enhance] setup ledger hydrate failed: ${messageOf(error)}`)
@@ -852,7 +932,7 @@ export function createHub({
         try { dispatchCompaction(session) } catch (error) { warn(`[context-enhance] compaction dispatch failed: ${messageOf(error)}`) }
       }
     })
-    if (providers.some(provider => typeof provider.toolPipeline === 'string')) {
+    if (providerList.some(provider => typeof provider.toolPipeline === 'string')) {
       ctx.on('tools/pre-execute', (exec, next) => handleToolsPreExecute(exec, next))
       ctx.on('tools/post-execute', (exec, result, next) => handleToolsPostExecute(exec, result, next))
       ctx.on('tools/result', (exec, result) => { handleToolsResult(exec, result) })
@@ -887,6 +967,11 @@ export function createHub({
     start,
     reconcile,
     state,
+    registerProvider,
+    unregisterProvider,
+    ensureReady,
+    setupStatus,
+    shutdown,
     setEnabled,
     retry,
     setLimits,

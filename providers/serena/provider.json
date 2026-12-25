@@ -38,6 +38,10 @@
     "dir": "skills"
   },
   "scope": "project",
-  "projectRoot": "serena",
-  "bootstrap": "serena"
+  "projectRoot": "markers",
+  "bootstrap": "serena",
+  "rootMarkers": [
+    ".serena/project.yml",
+    ".git"
+  ]
 }

@@ -179,7 +179,7 @@ export function createGlobalScope({ host, providers }) {
       rec.mcpDisposer = undefined
     }
 
-    // Gated providers (CodeGraph) must index each project before their MCP
+    // Gated providers must index each project before their MCP
     // instance is useful: start the bootstrap, and register the instance only
     // once it reports ready. Refreshes of an already running instance do not
     // gate anything — the instance keeps running while it re-syncs.

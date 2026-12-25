@@ -2,8 +2,8 @@
  * Turn a catalog skill into a runtime skill definition for `ctx.skills.register`.
  *
  * Tool names in the body are resolved against the actual MCP server key chosen
- * for this activation: `{{tool:codegraph_explore}}` becomes
- * `mcp__<serverName>__codegraph_explore`. That keeps a skill correct even when
+ * for this activation: `{{tool:<toolName>}}` becomes
+ * `mcp__<serverName>__<toolName>`. That keeps a skill correct even when
  * the preferred serverName was taken and the hub registered under a fallback.
  */
 
