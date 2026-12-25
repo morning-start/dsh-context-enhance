@@ -9,7 +9,7 @@
 ## Plan
 
 - [x] 1. 失败 MCP 连接自动退避重试：仅在 `phase=failed` 且可重试（非 waiting-credentials / waiting-authorization）时调度，有限次数，禁用/关闭清理，并补测试 | check: `pnpm test`（含新测试） + `pnpm run check` — entry 1
-- [ ] 2. 新增 DeepWiki Provider（`providers/deepwiki`：global streamable-http、augment、无凭据 + skill），catalog/check 覆盖 | check: `pnpm run check && pnpm test`
+- [x] 2. 新增 DeepWiki Provider（`providers/deepwiki`：global streamable-http、augment、无凭据 + skill），catalog/check 覆盖 | check: `pnpm run check && pnpm test` — entry 3
 - [ ] 3. 新增 Context7 Provider（`providers/context7`：global streamable-http、augment、API key 可选/headers 凭据说明 + skill） | deps: 2 | check: `pnpm run check && pnpm test`
 - [x] 4. Sidegraph 启用 `toolLoading: "on-demand"`，14 个技能/文档说明先 `load_tools`，记录真实宿主验证结果 | check: `pnpm run check && pnpm test` + 宿主探测 — entry 2
 - [ ] 5. 支持 skill-only Provider（无 MCP 声明）并加入 `context-engineering` skill pack，catalog/check 通过 | deps: 1 | check: `pnpm run check && pnpm test`
@@ -39,3 +39,11 @@
 - Did: 修改 `providers/sidegraph/provider.json`（`toolLoading` + `skillNote`）与 `README.md`（Sidegraph 行）；未改 SDK、测试或其他 provider。
 - Evidence: `node scripts/check.mjs` → exit 0（4 providers, 17 skills）；`node --test packages/sdk/test/catalog.test.mjs` → 3/3 pass；`pnpm test` → 133/133 pass（与 entry 1 合并后）；`pnpm run check` → exit 0。
 - Outcome: done（真实 DSH 会话中的 on-demand 工具加载未实跑，仅核对宿主源码与静态/单测门禁；记入未验证项）。
+
+## 3. 新增 DeepWiki Provider
+
+- Saw: 上一轮调研给出 `https://mcp.deepwiki.com/mcp`；为确认工具名/参数，直接向该端点发 `initialize` 与 `tools/list`：`serverInfo.name=DeepWiki`、`version=4.0.2`，工具为 `read_wiki_structure` / `read_wiki_contents` / `ask_wiki_question`；`repoName` 为 `owner/repo`，`ask_wiki_question` 还需 `question`；streamable HTTP 无需认证，公开仓库可用。本仓 catalog 测试与 `contracts.test` 硬编码了 provider 列表，需要同步。
+- Decided: 新增 `providers/deepwiki/provider.json`（`scope: global`、`category: augment`、`mcp.transport: streamable-http`、`url`、`toolLoading: eager`，无凭据）与 `providers/deepwiki/skills/usage/SKILL.md`（`deepwiki-usage`）；技能强调先 `read_wiki_structure`、`repoName` 用 `owner/repo`、DeepWiki 为 AI 生成文档需对照源码验证，本地/私有仓库不用它。同步 README 与两处 provider 列表断言。
+- Did: 新增 `providers/deepwiki/**`；更新 `packages/sdk/test/catalog.test.mjs`、`packages/sdk/test/contracts.test.mjs`、`README.md`。
+- Evidence: `node tmp/probe-deepwiki-mcp.mjs` 返回上述工具与 schema（宿主 `initialize`/`tools/list` 成功）；`pnpm run check` → exit 0，`OK: 5 providers, 18 skills`；`pnpm test` → 133 pass / 0 fail。
+- Outcome: done（真实 DSH 会话中的 DeepWiki 工具调用未跑；已直接验证远程 MCP 的 initialize/tools/list）。

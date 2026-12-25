@@ -1,0 +1,27 @@
+{
+  "id": "deepwiki",
+  "name": "DeepWiki",
+  "description": {
+    "en": "Free remote MCP for public GitHub repositories: read DeepWiki's generated wiki structure and contents, or ask a grounded question about a repository.",
+    "zh": "公共 GitHub 仓库的免费远程 MCP：读取 DeepWiki 生成的 wiki 结构与内容，或就某个仓库提问并获得基于其文档的回答。"
+  },
+  "homepage": "https://deepwiki.com/",
+  "serverName": "deepwiki",
+  "requirements": {
+    "en": "Free remote MCP server at mcp.deepwiki.com; no credentials or local installation. Covers public GitHub repositories only; requires network access.",
+    "zh": "mcp.deepwiki.com 上的免费远程 MCP，无需凭据或本地安装；仅覆盖公开 GitHub 仓库，需要网络访问。"
+  },
+  "category": "augment",
+  "mcp": {
+    "transport": "streamable-http",
+    "url": "https://mcp.deepwiki.com/mcp",
+    "startupTimeoutMs": 60000,
+    "toolCallTimeoutMs": 120000,
+    "toolLoading": "eager"
+  },
+  "skills": {
+    "dir": "skills",
+    "namePrefix": "deepwiki-"
+  },
+  "scope": "global"
+}

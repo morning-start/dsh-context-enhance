@@ -9,15 +9,17 @@ import { buildSkillRegistration } from '../src/skills.js'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 
-test('shipped catalog loads CodeGraph, Serena, Sidegraph, and Context Mode with their skills', () => {
+test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, and DeepWiki with their skills', () => {
   const { providers, problems } = loadCatalog(root)
   assert.deepEqual(problems, [])
   const codegraph = providers.find(provider => provider.id === 'codegraph')
   const sidegraph = providers.find(provider => provider.id === 'sidegraph')
   const serena = providers.find(provider => provider.id === 'serena')
+  const deepwiki = providers.find(provider => provider.id === 'deepwiki')
   assert.ok(codegraph)
   assert.ok(sidegraph)
   assert.ok(serena)
+  assert.ok(deepwiki)
   assert.equal(codegraph.serverName, 'codegraph')
   assert.deepEqual(codegraph.skills.map(skill => skill.name), ['codegraph-explore'])
   assert.equal(sidegraph.skills.length, 14)
@@ -50,6 +52,14 @@ test('shipped catalog loads CodeGraph, Serena, Sidegraph, and Context Mode with 
   assert.ok(contextMode.mcp.args.includes('context-mode@2.2.24'))
   assert.ok(contextMode.mcp.args.includes('claude-code'), 'the hook protocol and the MCP server share the claude-code adapter')
   assert.deepEqual(contextMode.skills.map(skill => skill.name), ['context-mode-usage'])
+
+  assert.equal(deepwiki.scope, 'global')
+  assert.equal(deepwiki.category, 'augment')
+  assert.equal(deepwiki.serverName, 'deepwiki')
+  assert.equal(deepwiki.mcp.transport, 'streamable-http')
+  assert.equal(deepwiki.mcp.url, 'https://mcp.deepwiki.com/mcp')
+  assert.equal(deepwiki.mcp.command, undefined)
+  assert.deepEqual(deepwiki.skills.map(skill => skill.name), ['deepwiki-usage'])
 })
 
 test('tool placeholders and the sidegraph runtime note are resolved against the actual server name', () => {
