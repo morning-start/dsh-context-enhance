@@ -21,3 +21,5 @@ desktop.ini
 
 # Local Serena project state
 .serena/
+graphify-out/
+/.codegraph/
