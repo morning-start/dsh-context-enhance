@@ -23,13 +23,18 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 
 本仓库是 pnpm workspace：根包是 DSH 插件 bundle，`packages/sdk` 是唯一的库包。
 
-- `packages/sdk` — `@morning-start/dsh-context-enhance-sdk`：宿主侧 Provider 运行时
-  （目录加载、Hub 与加载策略、自动初始化、DSH 工具管线、设置页 HTTP API）。根包通过
-  `workspace:^` 依赖它；源码为纯 ESM JS（无构建步骤），子路径导出见
+- `packages/sdk` — `@morning-start/dsh-context-enhance-sdk`：SDK 与宿主侧 Provider 运行时。
+  `./kit` 是独立可用的契约/端口/流程（不依赖 DSH，可被第三方插件单独使用）；`./integration` 是
+  `defineProviderPack` + `connectProvider` / `registerProviderOn` 接入面；`./dsh` 适配 DSH 服务；
+  `./runtime` 是 Hub、加载策略、自动初始化、DSH 工具管线与设置页 HTTP API；内置 Provider 的
+  生命周期与主机工具定义在根包 `builtin/`（产品内容，不在 SDK 里）。分层、端口与接入示例见
+  [docs/SDK.md](docs/SDK.md)。根包通过 `workspace:^`
+  依赖它；源码为纯 ESM JS（无构建步骤），子路径导出见
   [`packages/sdk/package.json`](packages/sdk/package.json)，单测在 `packages/sdk/test/`。
 - 根目录 — `@morning-start/dsh-context-enhance`：DSH bundle，包含 `index.js`（Host 入口，
-  组装 SDK 运行时并注册 HTTP API）、`client.js`（设置页）、`providers/`（内置 Provider 清单与
-  技能）、`locale/`、`scripts/check.mjs`（静态自检）。
+  经 `createEnhanceHost` 组装运行时并注册 HTTP API）、`client.js`（设置页）、`providers/`（内置
+  Provider 清单与技能）、`builtin/`（内置生命周期与主机工具定义）、`locale/`、
+  `scripts/check.mjs`（静态自检）。
 - 发布：`@morning-start/dsh-context-enhance-sdk` 与根 bundle 都作为 npm 包发布；SDK 先发，
   根包以 `^版本` 依赖它。tag 发布时两者的 `version` 必须一致、等于 tag 去掉 `v`。
   详细发布说明见 [docs/RELEASE.md](docs/RELEASE.md)（若存在）。
@@ -256,6 +261,9 @@ Context Mode 原生插件由 hooks + MCP server + 管理技能组成。本插件
 index.js                           Host 入口：Config（enabled / installConsent / 阈值）、inject，调用 SDK 组装 Hub
 client.js                          设置页：类别 / 风险 / 范围徽标，状态文案、初始化状态、卡片、开关、轮询
 providers/                         CodeGraph / Serena / Sidegraph / Context Mode 的清单、技能与许可证声明
+builtin/                          内置生命周期 / 主机工具 / DSH 工具管线（产品内容，SDK 不携带）
+builtin/pipelines/index.js        工具管线适配器注册表（根包注入 Hub）
+builtin/pipelines/context-mode.js Context Mode 的 pre/post/result 适配器（DSH 事件 → ctx_* 行为）
 scripts/check.mjs                  不依赖宿主的静态自检（清单、技能、locale、package files 等）
 pnpm-workspace.yaml / pnpm-lock.yaml   workspace 定义与依赖锁
 
@@ -271,20 +279,16 @@ packages/sdk/                      @morning-start/dsh-context-enhance-sdk（work
   src/scopes/shared.js             策略共用工具：MCP 条目构建、状态归一化、中英文案
   src/scopes/root.js               按 Provider 的根解析规则（策略与项目初始化共用）
   src/lifecycle/contract.js        defineToolLifecycle：每个工具只实现自己有的阶段（machine / project 可选）+ 校验
-  src/lifecycle/tools/*.js         各工具自己的生命周期实现、共用步骤与注册表（codegraph / serena / sidegraph / context-mode）
   src/lifecycle/service.js         项目初始化服务：plan / init / start / status / retry / cancel / setups（ledger + probe 判定、并发池、刷新语义）
   src/lifecycle/ledger.js          SetupLedger：storageDomain 持久化（失败降级内存）
-  src/lifecycle/machine/*          主机工具契约与实现：manager（单飞/车道/waiter 引用/PATH overlay）+ uv / codegraph-cli / graphify / git / node / npx
+  src/lifecycle/machine/manager.js createHostToolManager（DSH 适配包装；主机工具定义由根 builtin/ 注入）
   src/commands.js                  /enhance 命令的注册、解析与文本摘要
-  src/pipelines/index.js           工具管线适配器注册表
-  src/pipelines/context-mode.js    Context Mode 的 pre/post/result 适配器（DSH 事件 → ctx_* 行为）
-  src/bootstrap/definitions.js     兼容再导出（真实配方已搬到 src/lifecycle/tools/）
   src/bootstrap/runner.js          单飞状态机、问题封装、ctx.requireTool 接线、重试 / 取消 / retry·refresh 选项
   src/bootstrap/questions.js       原生 userQuestions 安装授权问题（含命令与四个选项）
   src/bootstrap/shell.js           PATH 查找与固定 argv 的进程执行（超时、中止、输出截断）
   src/taxonomy.js                  category / risk 的中英标签
   src/http.js                      /api/context-enhance/state（GET）、/toggle、/retry、/limits、/init、/cancel（POST，需登录）
-  test/*.test.mjs                  node --test 单元测试（93 项）
+  test/*.test.mjs                  node --test 单元测试（122 项）
 ```
 
 - **配置**：`Config = Schema.object({ enabled: dict(boolean) })`，`.volatile()` 由 `dsh-settings`
@@ -331,13 +335,13 @@ packages/sdk/                      @morning-start/dsh-context-enhance-sdk（work
   `agent/inbox/claimed` / `agent/pre-step`）时登记 MCP 实例与 Agent 作用域技能；实例只属于
   该会话，`agent/disposed` 时立即卸载。实例名带会话与序号哈希，cwd 变更时下一次 `pre-step`
   会替换实例。`refreshRestrictions` 同时应用「其它会话实例的工具」与清单 `tools.deny` 的隐藏。
-- **工具管线**（`packages/sdk/src/pipelines/`）：Hub 在 `start()` 注册
+- **工具管线**（`builtin/pipelines/`，由根包注入 Hub）：Hub 在 `start()` 注册
   `tools/pre-execute` / `tools/post-execute` / `tools/result` 监听；每个 Agent 的活跃
   Provider 实例通过 `attachCapabilities()` / `detachCapabilities()` 维护自己的适配器附件。
   pre-execute 先 `await next()`，只在基础决策为 `allow` 时让适配器返回 `deny` / `ask`；
   post-execute 同样先取基础 `accept`，再依次让适配器改写结果。适配器通过 Hub 的
   `callTool()` 做内部 MCP 调用（不写会话日志、带重入保护），失败按 fail-open 保留原结果。
-  新增一种适配器在 `packages/sdk/src/pipelines/index.js` 注册；Provider 清单只引用 id。
+  新增一种适配器在 `builtin/pipelines/index.js` 注册；Provider 清单只引用 id。
 - **Context Mode 适配器**：`preExecute` 只拦截超过 16 KiB 的整文件 `read`（带 `offset` /
   `limit` 的分页读取放行），`postExecute` 对超过 4 KiB 的纯文本结果调用同一实例的
   `ctx_index` 并替换为 `ctx_search` 指针，`read` / `read_image` / `ctx_*` 自身不替换。

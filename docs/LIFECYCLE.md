@@ -29,7 +29,7 @@
 - 会话首次模型回合（`agent/inbox/claimed` / `agent/pre-step` 兜底）才绑定、才启动 MCP；
   空闲 TTL 回收实例；不同 scope 的池化键不同。
 - [`bootstrap/runner.js`](../packages/sdk/src/bootstrap/runner.js)：`(provider, root)` 单飞、
-  状态/日志、提问、取消、重试、共享 bin 目录；[`definitions.js`](../packages/sdk/src/bootstrap/definitions.js)
+  状态/日志、提问、取消、重试、共享 bin 目录；[`builtin/index.js`](../builtin/index.js)
   里是三个 Provider 的初始化配方（CodeGraph / Serena / Sidegraph）；Context Mode 没有配方。
 - `gated` 配方（CodeGraph、Sidegraph）在项目初始化 ready 之前不注册 MCP；Serena 不门控。
 - 安装授权只走 DSH 原生 `userQuestions`，命令固定展示，选项为
@@ -439,7 +439,7 @@ createHub（packages/sdk/src/hub.js）── 拥有策略 + Lifecycle
 ### 4.2 工具生命周期接口：每个工具只实现自己有的阶段（已实现）
 
 接口在 `packages/sdk/src/lifecycle/contract.js`：`defineToolLifecycle(spec)` 只有 `id` 必填，
-`machine` 与 `project` 都可选；每个内置工具一个模块（`packages/sdk/src/lifecycle/tools/<id>.js`），
+`machine` 与 `project` 都可选；每个内置工具一个模块（`builtin/tools/<id>.js`），
 只写自己有的部分：
 
 ```js
@@ -470,7 +470,7 @@ export const contextModeLifecycle = defineToolLifecycle({
 运行时的加载、空闲回收、技能 / 工具可见性不在这层重复实现：仍由 `provider.scope` 选中的
 策略负责（`src/scopes/*.js`）。`defineToolLifecycle` 在模块加载时校验（缺 `probe` / `setup`、
 非法 `gated` / `pins` 直接抛错），并把 `project.setup` 映射为 runner 认识的 `run`；工具作者只面对
-这一种形状。`src/bootstrap/definitions.js` 只剩兼容再导出。生命周期服务用
+这一种形状。内置定义已统一由根 `builtin/index.js` 导出。生命周期服务用
 `toolLifecycleOf(provider)`（`bootstrap` id，或 provider id）找到工具；`hasProject === false`
 的工具被列为「无需项目初始化」，不被当成错误。
 
@@ -479,8 +479,8 @@ export const contextModeLifecycle = defineToolLifecycle({
 | 文件 | 状态 | 职责 |
 |---|---|---|
 | `packages/sdk/src/lifecycle/contract.js` | 已实现 | `defineToolLifecycle`：`machine?` / `project?` 可选分组 + 校验 |
-| `packages/sdk/src/lifecycle/tools/*.js` | 已实现 | 每个工具一个模块（codegraph / serena / sidegraph / context-mode）+ 共用 helpers + 注册表 |
-| `packages/sdk/src/bootstrap/definitions.js` | 已实现 | 兼容再导出（旧名字仍是同一批对象） |
+| `builtin/tools/*.js` | 已实现 | 每个工具一个模块（codegraph / serena / sidegraph / context-mode）+ 共用 helpers + 注册表 |
+| `builtin/index.js` | 已实现 | 兼容再导出（旧名字仍是同一批对象） |
 | `packages/sdk/src/lifecycle/service.js` | 已实现（阶段 1 版） | plan / init / status / retry / cancel；按 Provider 解析 root；顺序执行；不做持久化 |
 | `packages/sdk/src/commands.js` | 已实现 | `/enhance` 语法、目标检查、文本摘要；`ctx.inject(['commands'])` |
 | `packages/sdk/src/scopes/root.js` | 已实现 | 统一的 `providerRootFor(provider, cwd)`；策略与 init 共用 |
@@ -625,7 +625,7 @@ runner 重构（refresh 失败保持 ready）；`hub.state` 增加 `setups` 与 
 | 部分 | 文件 | 说明 |
 |---|---|---|
 | 生命周期契约 | `packages/sdk/src/lifecycle/contract.js` | `defineToolLifecycle`；`machine?` / `project?` 可选 + 加载时校验；`normalizeProbeResult` |
-| 每工具实现 | `packages/sdk/src/lifecycle/tools/{codegraph,serena,sidegraph,context-mode,shared,index}.js` | 三个项目配方迁入各自模块；Context Mode 只声明机器前置；`shared.js` 是共用步骤；`bootstrap/definitions.js` 兼容再导出 |
+| 每工具实现 | `builtin/tools/{codegraph,serena,sidegraph,context-mode,shared,index}.js` | 三个项目配方迁入各自模块；Context Mode 只声明机器前置；`shared.js` 是共用步骤；`bootstrap/definitions.js` 兼容再导出 |
 | 根解析统一 | `packages/sdk/src/scopes/root.js` | `providerRootFor`；global / project / session 策略与初始化共用 |
 | Runner 扩展 | `packages/sdk/src/bootstrap/runner.js` | `ensure(..., { retry, refresh })`；`cancel(providerId, root?)`；根部摘要带 `mode` / `updatedAt` |
 | 生命周期服务 | `packages/sdk/src/lifecycle/service.js` | `plan / init / status / retry / cancel`；按 Provider 解析 root；显式操作先校验；阶段 1 顺序执行；不做持久化 |

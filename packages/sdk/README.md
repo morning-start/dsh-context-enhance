@@ -1,46 +1,64 @@
 # @morning-start/dsh-context-enhance-sdk
 
-宿主侧 Provider 运行时，供根 bundle [`@morning-start/dsh-context-enhance`](../../README.md) 使用：
-它把数据驱动的 Provider 目录变成可按加载策略启停的 MCP 实例、技能与工具管线，并负责
-Provider 的自动初始化。
+Context Enhance 的 SDK：**独立可用的半（kit）+ 明确的接入半（integration）+ 宿主运行时（runtime）**。
+完整分层、端口、契约与验收见仓库根 [docs/SDK.md](../../docs/SDK.md)。
 
-本包是 pnpm workspace 里的库包（`packages/sdk`），根包以 `workspace:^` 依赖它，二者版本
-保持一致。纯 ESM JavaScript，无构建步骤，无运行时第三方依赖；`node --test test/*.test.mjs`
-运行 67 项单测（使用内存假宿主，不启动 DSH）。
+本包是 pnpm workspace 里的库包（`packages/sdk`），根 bundle 以 `workspace:^` 依赖它，二者版本锁步。
+源码为纯 ESM JavaScript，无构建步骤。
 
 ## 入口
 
-| 子路径 | 内容 |
-|---|---|
-| `@morning-start/dsh-context-enhance-sdk` | 全部导出（下列内容的合集） |
-| `./catalog` | `loadCatalog(rootDir)`：读取 `providers/*/provider.json` 与 `SKILL.md`，校验 manifest 并返回 `{ providers, problems }` |
-| `./hub` | `createHub({ ctx, config, providers, … })`、`ROW_ID`、`HubError`、`LIMIT_SPECS`：生命周期事件路由、加载策略装配、状态合并、DSH 工具管线路由 |
-| `./scopes` | `defaultScopeDefinitions` / `resolveScope`：`global`（CodeGraph）、`project`（Serena / Sidegraph）、`session`（Context Mode）三种加载策略 |
-| `./pipelines` | 工具管线适配器注册表；内置 Context Mode 适配器（大读取拒绝、大结果索引替换、压缩后恢复） |
-| `./bootstrap` | 自动初始化执行器：`createBootstrap`（按 `provider + 项目根` 单飞、`retry` / `refresh` 选项、按根取消）、`bootstrapDefinitions`（codegraph / serena / sidegraph）、`INSTALL_CHOICES` 与 `askInstallChoice`（原生安装授权问题） |
-| `./lifecycle` / `./lifecycle/contract` / `./lifecycle/tools` | 项目初始化服务 `createLifecycleService`（ledger + probe 判定、并发池）；工具生命周期契约 `defineToolLifecycle` 与主机工具契约 `defineHostTool`；内置工具实现 `toolLifecycles` / `toolLifecycleOf` |
-| `./lifecycle/machine` / `./lifecycle/machine/manager` | `hostToolDefinitions` / `hostToolOf`；`createHostToolManager`（按 key 单飞、串行车道、waiter 取消、PATH overlay） |
-| `./commands` | `/enhance init|status|retry|cancel|help` 的人命令：`createEnhanceCommand`、`parseEnhanceCommand`、`registerCommands(ctx, hub)` |
-| `./http` | `registerHttpApi(ctx, hub)`、`handleApiRequest(req, res, hub)`：`/api/context-enhance/*` 路由实现 |
-| `./skills` | `buildSkillRegistration(provider, skill, serverName)`：把 `SKILL.md` 变成 DSH 技能注册项 |
-| `./frontmatter` | `parseFrontmatter(text)`：轻量 front matter 解析 |
-| `./taxonomy` / `./errors` | 类别与风险标签、`HubError` |
+| 子路径 | 层 | 内容 |
+|---|---|---|
+| `@morning-start/dsh-context-enhance-sdk/kit` | 独立半 | 契约、端口、基础设施、可复用流程；**不依赖 DSH / CE 运行时 / 第三方包**，普通 Node 可直接运行 |
+| `./contracts` | 独立半 | `defineToolLifecycle`、`defineHostTool`、端口校验、`LIFECYCLE_OUTCOME_STATES`、`HOST_TOOL_STATES` |
+| `./integration` | 接入半 | `defineProviderPack`、`connectProvider`、`registerProviderOn`、`createContextEnhanceService` |
+| `./dsh` | 适配 | `createStorageDomainKv`、`createUserQuestioner`（DSH 服务 → kit 端口） |
+| `./testing` | 测试 | `createFakePorts`、`createQueueQuestioner`、`createMemoryKv`、`createFileKv`、`checkProviderPack`、`assertProviderPackConformance` |
+| `./contracts/closed-set.json` | 闭集 | 由单一源头生成的机器可校验契约面（错误码、状态、install actions） |
+| `./runtime` | 宿主运行时 | hub、scopes、lifecycle service、bootstrap、http、commands、catalog、skills（工具管线由宿主注入） |
+| `.`（根） | 稳定兼容面 | 历史导出 + integration 辅助；根 bundle 只从这里 import |
 
-## 与根包的分工
+历史子路径（`./catalog`、`./hub`、`./http`、`./commands`、`./lifecycle`、`./bootstrap`、`./scopes`、`./skills`、`./frontmatter`、`./taxonomy`、`./errors` 等）继续可用。
 
-- 根包（仓库根目录）：`index.js`（DSH Host 入口 + `Config` Schema）、`client.js`（设置页）、
-  `providers/`（内置 Provider 清单与技能）、`locale/`、`scripts/check.mjs`。
-- 本包：上述运行时实现与单元测试（`test/`）。根包 `index.js` 只做：
+## 两个目标
 
-  ```js
-  import { loadCatalog, createHub, ROW_ID, registerHttpApi, createBootstrap, registerCommands } from '@morning-start/dsh-context-enhance-sdk'
-  ```
+1. **第三方插件快速接入 CE**：写一份 `defineProviderPack({ id, manifest, lifecycle, runtime })`，通过
+   `connectProvider(ctx, pack)` 或 `ctx.inject(['contextEnhance'], ce => ce.registerProvider(pack))` 接入。
+   `runtime.kind: 'managed'` 由 CE 管 MCP/skills；`'external'` 保留自己的运行时，只用 CE 的 setup/状态与
+   `ensureReady` / `setupStatus`。需要机器前提的 pack 可用 `hostTools` 自带 `defineHostTool` 定义，
+   与 `lifecycle.machine.requires` 对齐；宿主已有的同名定义优先。
+2. **不接 CE 也能用**：只 import `./kit`，用 `defineToolLifecycle` + `createSetupFlow({ definitions, exec, which, questioner, ... })`
+   跑同一份生命周期；存储用 `createMemoryKv` / `createFileKv`；安装授权用可覆盖文案的 `askInstallChoice`。
 
-  根包把 `ctx.get('userQuestions')` / `installConsent` 接到 `createBootstrap`，调用
-  `registerHttpApi(ctx, hub)` 与 `registerCommands(ctx, hub)`（后者通过可选 `ctx.inject(['commands'])`
-  注册 `/enhance`，没有命令面的宿主自动跳过）。
+## 内置实现与产品内容
+
+- 根 `index.js` 把每个 catalog provider 包成 `defineProviderPack` 后经 `hub.registerProvider` 注册，与第三方
+  pack 走同一条公开路径（吃自己的狗粮）。
+- 内置生命周期与主机工具定义（CodeGraph / Serena / Sidegraph / Context Mode 及 uv / graphify /
+  codegraph-cli 等）以及 DSH 工具管线适配器位于**根 bundle 的 `builtin/`**，由根 `index.js` 通过
+  `createEnhanceHost({ lifecycleOf, definitions, toolDefinitions, pipelines, runHook })` 注入；SDK 包里没有内置配方。
+- 根目录：`index.js`（DSH Host 入口 + Config Schema + `ctx.provide('contextEnhance', ...)`）、
+  `client.js`（设置页）、`providers/`（清单与技能）、`locale/`、`scripts/check.mjs`。
+
+## 测试
+
+```sh
+cd packages/sdk
+pnpm test                          # node --test test/*.test.mjs（127 项）
+pnpm check:closed-set              # 校验 contracts/closed-set.json（pnpm closed-set 重新生成）
+node examples/standalone-plugin/demo.mjs
+node scripts/conformance.mjs examples/provider-pack/managed.mjs
+node scripts/conformance.mjs examples/provider-pack/external.mjs
+node scripts/conformance.mjs examples/provider-pack/tool-dependency.mjs --run
+```
+
+独立示例见 [examples/standalone-plugin](examples/standalone-plugin/README.md)，pack 示例见
+`examples/provider-pack/`（含自带机器前提的 `tool-dependency.mjs`）。`--run` 会通过独立的 setup flow
+真跑 pack 的公开契约（临时项目根 + fake ports），仍不加载 DSH 宿主。
 
 ## 版本
 
-与根包锁步发布（同一 `version`）。发布时先发本包，再发根包；见
-[docs/RELEASE.md](../../docs/RELEASE.md)。
+与根包锁步发布（同一 `version`）。契约变化随 SDK semver 发布，不维护第三套契约版本常量；
+机器可校验面用 `scripts/closed-set.mjs --write/--check` 生成的 `contracts/closed-set.json` 对账。
+发布时先发本包，再发根包；见 [docs/RELEASE.md](../../docs/RELEASE.md)。

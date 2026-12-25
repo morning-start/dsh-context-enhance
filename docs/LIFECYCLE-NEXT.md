@@ -69,7 +69,7 @@ Serena 因这个裁剪环境缺少 uv 工具环境变量报 `EOF when reading a 
 
 ### 2.1 现在的问题
 
-- `ensureUv` / `ensureCodegraphCli` 在 [tools/shared.js](../packages/sdk/src/lifecycle/tools/shared.js)，
+- `ensureUv` / `ensureCodegraphCli` 在 [builtin/tools/shared.js](../builtin/tools/shared.js)，
   Graphify 安装内联在 sidegraph 配方里；每个配方各问各的：并发时会同时冒出多张相同的授权卡，
   用户选「跳过」/「我自己安装」后下一个 Provider 还会再问。
 - runner 的 `sharedDirs` 只保证「装过之后能找到」，不保证「只装一次」。
@@ -441,9 +441,9 @@ host.ensureBootstrap(provider, root, agent)        // 现在直接调 bootstrap.
 | 文件 | 阶段 | 改动 |
 |---|---|---|
 | `packages/sdk/src/lifecycle/contract.js` | P2a | 新增 `defineHostTool`（或新 machine/contract.js） |
-| `packages/sdk/src/lifecycle/machine/{uv,codegraph-cli,graphify,requirements,index}.js` | P2a | 主机工具定义与注册表 |
-| `packages/sdk/src/lifecycle/machine/manager.js` | P2a | `createHostToolManager` |
-| `packages/sdk/src/lifecycle/tools/{codegraph,serena,sidegraph}.js`、`shared.js` | P2a | 改用 `ctx.requireTool`，删本地 ensure* |
+| `builtin/machine/{uv,codegraph-cli,graphify,requirements,index}.js` | P2a | 主机工具定义与注册表 |
+| `builtin/machine/manager.js` | P2a | `createHostToolManager` |
+| `builtin/tools/{codegraph,serena,sidegraph}.js`、`shared.js` | P2a | 改用 `ctx.requireTool`，删本地 ensure* |
 | `packages/sdk/src/bootstrap/runner.js` | P2a | context 增加 `requireTool`、动态 PATH overlay；去掉 `sharedDirs` |
 | `packages/sdk/src/lifecycle/ledger.js` | P2b | `SetupLedger`（storageDomain / 内存） |
 | `packages/sdk/src/lifecycle/service.js` | P2b/P2c | inspect + synthetic gate、ledger 写入、init 并发池、wait:false 的 start、已知 roots |

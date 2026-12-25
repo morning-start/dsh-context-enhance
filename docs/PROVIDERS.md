@@ -113,12 +113,12 @@ Host / Client 代码。**
 
 ### `toolPipeline` 与 `tools.deny`
 
-`toolPipeline` 选定 `packages/sdk/src/pipelines/` 里的内置适配器。Hub 在 Provider 实例绑定到某个
+`toolPipeline` 选定 `builtin/pipelines/` 里的内置适配器。Hub 在 Provider 实例绑定到某个
 Agent 时调用 `attachCapabilities`，并在 `tools/pre-execute`、`tools/post-execute`、
 `tools/result` 上把事件路由给它：
 
 ```js
-// packages/sdk/src/pipelines/context-mode.js 的接口
+// builtin/pipelines/context-mode.js 的接口
 preExecute({ exec, instance, state })   // 返回 { kind: 'deny', reason } 或 undefined
 postExecute({ exec, result, decision, instance, callTool, state })
 onResult({ exec, result, state })
@@ -219,7 +219,7 @@ Call `{{tool:search}}` before grep or read. ...
 - 上游只有 Claude/Codex 插件 hooks：普通 Provider 只搬 MCP 与技能文本，不移植 hooks。用
   `skillNote` 明确告知模型：工具名是 `mcp__<server>__<tool>`、没有自动提醒/注入、上游 slash
   命令对应本插件的 `<prefix><name>` 技能。Sidegraph 的 `skillNote` 就是范例。若要自动拦截
-  DSH 工具，需要新增内置 `toolPipeline` 适配器（见 `packages/sdk/src/pipelines/context-mode.js`）。
+  DSH 工具，需要新增内置 `toolPipeline` 适配器（见 `builtin/pipelines/context-mode.js`）。
 - 上游 MCP 工具名里带非 `[A-Za-z0-9_]` 字符：先确认 DSH 的 `mcp-client` 规范化后的名字，
   再把技能里的 `{{tool:…}}` 写对；`mcp__` 前缀只保证 serverName 部分正确。
 
