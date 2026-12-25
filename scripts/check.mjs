@@ -62,7 +62,7 @@ const covered = rel => {
 const skipTop = new Set([
   '.git', 'node_modules', 'tmp', 'package.json', '.gitignore', '.gitattributes', 'checks.json', 'market.json',
   '.dsh-sandbox.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'packages',
-  '.serena',
+  '.serena', '.codegraph', '.sidegraph', 'graphify-out', '.ignore',
 ])
 const skipPrefix = ['.github/']
 const walk = dir => {

@@ -66,7 +66,7 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
   自己有的生命周期阶段（机器前置 / 项目阶段都可缺省，例如 Context Mode 没有项目阶段）；
   设计、边界与实测见 [docs/LIFECYCLE.md](docs/LIFECYCLE.md)（阶段 1）与
   [docs/LIFECYCLE-NEXT.md](docs/LIFECYCLE-NEXT.md)（阶段 2 与阶段 3 主体已实现：共享主机工具
-  单飞、ledger 跨重启、并发池、`/api/context-enhance/init|cancel`、设置页「项目初始化」区）。
+   单飞、ledger 跨重启、并发池、`/api/context-enhance/init|cancel`）。
   双语问题/命令文本与 Agent 工具尚未做。
 - **全局只保留一个**：任意会话的首次回合启动唯一全局实例，所有会话共享；按使用它的会话计数，
   最后一个使用者释放后 5 分钟停止（下次使用再启动）。技能保持注册到全局层，开销可忽略。
@@ -168,9 +168,9 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
    所有已开启且支持项目初始化的功能（CodeGraph / Serena / Sidegraph）初始化一次并汇总；
    已就绪的跳过（ledger 记录 + 产物 probe 双确认，重启后仍有效），`--refresh` 强制重跑。
    `/enhance status` 只读查看，`/enhance retry` 重试未就绪项，`/enhance cancel` 取消进行中的
-   任务，`/enhance help` 列出用法。它只处理当前会话对应的项目根。设置页的「项目初始化」区
-   按 root 列出所有已开启功能，可「初始化全部 / 全部刷新 / 取消」，并对单项重试、刷新、取消；
-   卡片上的初始化摘要与项目区同源。Context Mode 会显示「无需项目初始化」。
+   任务，`/enhance help` 列出用法。它只处理当前会话对应的项目根。设置页只保留 Provider 开关、
+   连接状态与高级限制，不再展示项目初始化的列表与按钮；初始化通过会话里的 `/enhance` 命令或
+   后台自动流程进行。Provider 卡片上的初始化摘要仍然保留。Context Mode 会显示「无需项目初始化」。
 
 配置里只需要 `enabled`（一般由设置页保存，不需要手写）：
 

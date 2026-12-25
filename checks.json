@@ -51,6 +51,11 @@
         ".github/workflows/release.yml",
         ".github/workflows/ci.yml",
         ".dsh-sandbox.json",
+        "^\\\\.codegraph/",
+        "^\\\\.sidegraph/",
+        "^\\\\.serena/",
+        "^graphify-out/",
+        "^\\\\.ignore$",
         "packages",
         "pnpm-workspace.yaml",
         "pnpm-lock.yaml"

@@ -74,18 +74,7 @@ window.__ModuleLoader__.load({
       'setup.pending': 'Not initialized yet',
       'setup.disabled': 'Off',
       'setup.noProjectStage': 'No project setup needed (session-level)',
-      'project.title': 'Project setup',
-      'project.storageMemory': 'Setup history is kept for this host session only (storage unavailable).',
-      'project.empty': 'No project yet. Run /enhance init in a session, or send a message in a project to register it here.',
       'project.counts': '{ready} of {total} ready',
-      'project.initAll': 'Initialize all enabled',
-      'project.refreshAll': 'Refresh all',
-      'project.cancelAll': 'Cancel running setup',
-      'project.init': 'Initialize',
-      'project.retry': 'Retry',
-      'project.refresh': 'Refresh',
-      'project.cancel': 'Cancel',
-      'a11y.project': 'Project setup',
       'limits.title': 'Advanced limits',
       'limits.desc': 'Thresholds for the tool pipeline and idle reclamation on this host. Saved values apply from the next tool call or idle period.',
       'limits.readDeny': 'Whole-file read limit (bytes)',
@@ -157,18 +146,7 @@ window.__ModuleLoader__.load({
       'setup.pending': '尚未初始化',
       'setup.disabled': '未开启',
       'setup.noProjectStage': '无需项目初始化（会话级）',
-      'project.title': '项目初始化',
-      'project.storageMemory': '初始化记录只保存在本次宿主进程内（存储服务不可用）。',
-      'project.empty': '还没有项目记录。在会话里运行 /enhance init，或在某个项目里发一条消息后就会出现在这里。',
       'project.counts': '{total} 个功能中 {ready} 个已就绪',
-      'project.initAll': '初始化全部已开启功能',
-      'project.refreshAll': '全部刷新',
-      'project.cancelAll': '取消进行中的初始化',
-      'project.init': '初始化',
-      'project.retry': '重试',
-      'project.refresh': '刷新',
-      'project.cancel': '取消',
-      'a11y.project': '项目初始化',
       'limits.title': '高级设置',
       'limits.desc': '本机工具管线的拦截阈值与空闲回收时间。保存后从下一次工具调用或下一个空闲周期开始生效。',
       'limits.readDeny': '整文件读取拦截阈值（字节）',
@@ -399,20 +377,6 @@ window.__ModuleLoader__.load({
 .ce-problems-list { margin: 0; padding-left: 18px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .ce-footnote { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
 .ce-footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.ce-section-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary, inherit); }
-.ce-projects { display: flex; flex-direction: column; gap: 10px; }
-.ce-project { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: .5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border)); border-radius: var(--dsw-radius-xl, 12px); }
-.ce-project-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
-.ce-project-root { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.ce-project-summary { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
-.ce-project-actions, .ce-project-buttons { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.ce-project-row { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: .5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, transparent)); }
-.ce-project-row-head { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
-.ce-project-name { font-weight: 600; font-size: 13px; }
-.ce-project-state { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
-.ce-project-state-text { overflow-wrap: anywhere; }
-.ce-project-empty { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
-.ce-button-sm { padding: 2px 8px; font-size: 12px; line-height: 18px; }
 @media (max-width: 520px) {
   .ce-card { padding: 14px; gap: 12px; }
 }
@@ -508,7 +472,6 @@ window.__ModuleLoader__.load({
         const [loadError, setLoadError] = React.useState(null)
         const [actionError, setActionError] = React.useState(null)
         const [busyId, setBusyId] = React.useState(null)
-        const [projectBusy, setProjectBusy] = React.useState(null)
         const [limitsDraft, setLimitsDraft] = React.useState(null)
         const [limitsBusy, setLimitsBusy] = React.useState(false)
         const [limitsSaved, setLimitsSaved] = React.useState(false)
@@ -603,27 +566,6 @@ window.__ModuleLoader__.load({
             setActionError(describeError(error))
           } finally {
             setBusyId(null)
-          }
-        }
-
-        async function projectAction(method, root, providerIds, refresh) {
-          if (projectBusy !== null) return
-          setProjectBusy(method + '|' + root + '|' + (providerIds && providerIds.length > 0 ? providerIds.join(',') : '*'))
-          setActionError(null)
-          const payload = { root }
-          if (Array.isArray(providerIds) && providerIds.length > 0) payload.providerIds = providerIds
-          if (refresh === true) payload.refresh = true
-          try {
-            const next = await request(method === 'init' ? '/init' : '/cancel', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify(payload),
-            })
-            commit(next)
-          } catch (error) {
-            setActionError(describeError(error))
-          } finally {
-            setProjectBusy(null)
           }
         }
 
@@ -760,112 +702,6 @@ window.__ModuleLoader__.load({
             default:
               return { tone: 'busy', text: String(entry.state || '') }
           }
-        }
-
-        function isActiveSetup(entry) {
-          return entry.refreshing === true || ['checking', 'asking', 'running'].includes(entry.state)
-        }
-
-        function renderProjectRow(root, entry) {
-          const info = setupStateInfo(entry)
-          const active = isActiveSetup(entry)
-          const action = active ? 'cancel' : entry.state === 'ready' ? 'refresh' : entry.state === 'pending' ? 'init' : 'retry'
-          const details = []
-          if (entry.state === 'needs-install' && typeof entry.message === 'string' && entry.message !== '') {
-            details.push(h('p', { key: 'message', className: 'ce-card-detail' }, entry.message))
-          }
-          if ((entry.state === 'failed' || entry.state === 'needs-install' || entry.state === 'skipped') && typeof entry.command === 'string' && entry.command !== '') {
-            details.push(h('div', { key: 'command', className: 'ce-bootstrap-command' }, [
-              h('span', { key: 'label', className: 'ce-bootstrap-command-label' }, t('init.command')),
-              h('code', { key: 'code', className: 'ce-command' }, entry.command),
-            ]))
-          }
-          if (typeof entry.log === 'string' && entry.log !== '' && ['failed', 'needs-install', 'skipped'].includes(entry.state)) {
-            details.push(h('details', { key: 'log', className: 'ce-bootstrap-log' }, [
-              h('summary', { key: 'summary' }, t('init.log')),
-              h('pre', { key: 'pre', className: 'ce-command-log' }, entry.log),
-            ]))
-          }
-          const onClick = action === 'cancel'
-            ? () => { void projectAction('cancel', root, [entry.providerId]) }
-            : () => { void projectAction('init', root, [entry.providerId], action === 'refresh') }
-          return h('div', { key: entry.providerId, className: 'ce-project-row', 'data-provider': entry.providerId, 'data-state': entry.state }, [
-            h('div', { key: 'head', className: 'ce-project-row-head' }, [
-              h('span', { key: 'name', className: 'ce-project-name' }, entry.name || entry.providerId),
-              h('div', { key: 'state', className: 'ce-project-state ce-bootstrap-' + info.tone, role: 'status' }, [
-                h('span', { key: 'dot', className: 'ce-dot', 'aria-hidden': true }),
-                h('span', { key: 'text', className: 'ce-project-state-text' }, info.text),
-              ]),
-              h('div', { key: 'buttons', className: 'ce-project-buttons' }, [
-                h('button', {
-                  key: 'action',
-                  type: 'button',
-                  className: 'ce-button ce-button-sm',
-                  disabled: projectBusy !== null,
-                  onClick,
-                }, t('project.' + action)),
-              ]),
-            ]),
-            ...details,
-          ])
-        }
-
-        function renderProjects(setups) {
-          if (!Array.isArray(setups)) return null
-          const groups = new Map()
-          for (const entry of setups) {
-            if (entry === null || typeof entry !== 'object') continue
-            const root = String(entry.root ?? '')
-            const list = groups.get(root) ?? []
-            list.push(entry)
-            groups.set(root, list)
-          }
-          const roots = [...groups.keys()].sort()
-          const body = []
-          if (roots.length === 0) body.push(h('p', { key: 'empty', className: 'ce-project-empty' }, t('project.empty')))
-          for (const root of roots) {
-            const list = groups.get(root)
-            const ready = list.filter(entry => entry.state === 'ready').length
-            const active = list.some(isActiveSetup)
-            const needsWork = list.some(entry => entry.state !== 'ready')
-            body.push(h('section', { key: root, className: 'ce-project', 'data-root': root }, [
-              h('div', { key: 'head', className: 'ce-project-head' }, [
-                h('div', { key: 'label', className: 'ce-project-label' }, [
-                  h('p', { key: 'root', className: 'ce-project-root', title: root }, root),
-                  h('p', { key: 'summary', className: 'ce-project-summary' }, t('project.counts', { ready, total: list.length })),
-                ]),
-                h('div', { key: 'actions', className: 'ce-project-actions' }, [
-                  (needsWork || active)
-                    ? h('button', {
-                      key: 'initAll', type: 'button', className: 'ce-button ce-button-sm',
-                      disabled: projectBusy !== null,
-                      onClick: () => { void projectAction('init', root) },
-                    }, t('project.initAll'))
-                    : null,
-                  ready > 0
-                    ? h('button', {
-                      key: 'refreshAll', type: 'button', className: 'ce-button ce-button-sm',
-                      disabled: projectBusy !== null,
-                      onClick: () => { void projectAction('init', root, undefined, true) },
-                    }, t('project.refreshAll'))
-                    : null,
-                  active
-                    ? h('button', {
-                      key: 'cancelAll', type: 'button', className: 'ce-button ce-button-sm',
-                      disabled: projectBusy !== null,
-                      onClick: () => { void projectAction('cancel', root) },
-                    }, t('project.cancelAll'))
-                    : null,
-                ]),
-              ]),
-              ...list.map(entry => renderProjectRow(root, entry)),
-            ]))
-          }
-          return h('section', { key: 'projects', className: 'ce-projects', 'aria-labelledby': 'ce-projects-title' }, [
-            h('h3', { key: 'title', id: 'ce-projects-title', className: 'ce-section-title' }, t('project.title')),
-            ...(state.storage === 'memory' ? [h('p', { key: 'storage', className: 'ce-card-detail' }, t('project.storageMemory'))] : []),
-            ...body,
-          ])
         }
 
         function renderProvider(provider) {
@@ -1065,7 +901,6 @@ window.__ModuleLoader__.load({
                 state.problems.map((problem, index) => h('li', { key: index }, problem.id + ': ' + problem.message))),
             ]))
           }
-          if (Array.isArray(state.setups)) children.push(renderProjects(state.setups))
           if (state.providers.length === 0) {
             children.push(h('div', { key: 'empty', className: 'ce-empty' }, [
               h('p', { key: 't', className: 'ce-empty-title' }, t('empty.title')),
