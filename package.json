@@ -1,6 +1,6 @@
 {
   "name": "@morning-start/dsh-context-enhance",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "Choose which context projects (CodeGraph, Sidegraph, Serena, and more) are active from Settings > Context enhance; each switch turns that project's MCP server and skills on or off together.",
   "license": "MIT",
