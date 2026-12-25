@@ -101,7 +101,7 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 |---|---|---|---|---|---|
 | **CodeGraph** 1.6.7 | 上下文增强 | 全局 | `codegraph serve --mcp`（stdio） | 1 个：`codegraph-explore` | `codegraph` CLI（缺失时询问并展示 `npm i -g @colbymchenry/codegraph@1.6.7`，可由 Agent 安装）；首次使用自动 `codegraph init`，已有索引则 `sync` |
 | **Serena** 2.1.0 | 上下文增强 | 项目级 | `uvx --from serena-agent==2.1.0 --python 3.13 serena start-mcp-server --context=ide --agent-interface tools --project-from-cwd …`（stdio，关闭 web dashboard） | 1 个：`serena` | `uv/uvx`（缺失时询问，可由 Agent 安装）与 Python 3.13；首次使用自动 `serena project index` 并生成 `.serena/project.yml` 等项目配置；部分语言需要对应运行时或语言服务器 |
-| **Sidegraph** 0.41.0 | 上下文增强 | 项目级 | `uvx --from sidegraph==0.41.0 --python 3.13 sidegraph-mcp --repo-root`（stdio） | 14 个：`sidegraph-explain-why`、`sidegraph-record-decision` 等 | `uv/uvx`、git 与 Graphify 引擎（`graphifyy==0.9.90`，缺失时询问并展示安装命令，可由 Agent 安装）；首次使用自动 `graphify update .`、追加 `.gitignore`、`sidegraph-init --no-hooks --no-settings` |
+| **Sidegraph** 0.41.0 | 上下文增强 | 项目级 | `uvx --from sidegraph==0.41.0 --python 3.13 sidegraph-mcp --repo-root`（stdio）；工具按需加载，先调用 `mcp__<server>__load_tools` | 14 个：`sidegraph-explain-why`、`sidegraph-record-decision` 等 | `uv/uvx`、git 与 Graphify 引擎（`graphifyy==0.9.90`，缺失时询问并展示安装命令，可由 Agent 安装）；首次使用自动 `graphify update .`、追加 `.gitignore`、`sidegraph-init --no-hooks --no-settings` |
 | **Context Mode** 2.2.24 | 上下文节省 | 会话级 | `npx --yes context-mode@2.2.24 server --agent gemini`（stdio；DSH 工具管线适配） | 1 个原创使用技能：`context-mode-usage` | Node ≥ 24.15.0 与 `npx`；首次使用拉取 npm 包；`ctx_execute` 会在本机执行代码 |
 
 清单与文案见 [providers/codegraph/provider.json](providers/codegraph/provider.json)、

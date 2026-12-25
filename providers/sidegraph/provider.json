@@ -12,7 +12,7 @@
     "en": "Requires uv/uvx, git, and the Graphify engine (graphifyy==0.9.90). On first use the project graph, .gitignore entry and decision store are prepared automatically; installing the system-level Graphify engine is only done after you choose 'let the Agent install' (the install command is shown). The pinned sidegraph==0.41.0 package and Python 3.13 may be downloaded on first use; the MCP instance is pooled per project.",
     "zh": "需要 uv/uvx、git 与 Graphify 引擎（graphifyy==0.9.90）。首次使用时会自动构建代码图谱、追加 .gitignore 并初始化决策库；安装系统级 Graphify 引擎前会展示安装命令，由你选择让 Agent 安装或自行安装。首次启动可能拉取固定版本 sidegraph==0.41.0 与 Python 3.13；MCP 实例按项目共享。"
   },
-  "skillNote": "**DSH runtime note.** This skill runs in DeepSeek Harness through the Context Enhance hub. The Sidegraph MCP server is registered as `{{server}}`; every upstream tool `foo` is callable as `mcp__{{server}}__foo` (for example `get_task_context` → `mcp__{{server}}__get_task_context`). The hub provides MCP tools and skills only: no Claude Code, Codex, or other host hooks are installed, so ignore instructions that depend on SessionStart/Stop hooks or capture nudges, and call the MCP tools explicitly. Wherever this text says `/sidegraph:<name>` or `sidegraph:<name>`, use the DSH skill `sidegraph-<name>` instead. The Sidegraph server is anchored to the repository directory configured in the hub; if a tool reports no store for a different repository, tell the user instead of creating one.",
+  "skillNote": "**DSH runtime note.** This skill runs in DeepSeek Harness through the Context Enhance hub. The Sidegraph MCP server is registered as `{{server}}`; every upstream tool `foo` is callable as `mcp__{{server}}__foo` (for example `get_task_context` → `mcp__{{server}}__get_task_context`). Sidegraph tools are loaded on demand: the system prompt only lists the Sidegraph tools that can be loaded. Before calling a Sidegraph tool, first load it with `mcp__{{server}}__load_tools`, passing the tool's original name in the `tools` array (for example `[\"get_task_context\"]`). The `load_tools` description lists the exact tool names you can load. The hub provides MCP tools and skills only: no Claude Code, Codex, or other host hooks are installed, so ignore instructions that depend on SessionStart/Stop hooks or capture nudges, and call the MCP tools explicitly. Wherever this text says `/sidegraph:<name>` or `sidegraph:<name>`, use the DSH skill `sidegraph-<name>` instead. The Sidegraph server is anchored to the repository directory configured in the hub; if a tool reports no store for a different repository, tell the user instead of creating one.",
   "mcp": {
     "transport": "stdio",
     "command": "uvx",
@@ -29,7 +29,7 @@
       "SIDEGRAPH_GRAPH": "graphify-out/graph.json"
     },
     "startupTimeoutMs": 300000,
-    "toolLoading": "eager"
+    "toolLoading": "on-demand"
   },
   "skills": {
     "dir": "skills",

@@ -11,7 +11,7 @@
 - [x] 1. 失败 MCP 连接自动退避重试：仅在 `phase=failed` 且可重试（非 waiting-credentials / waiting-authorization）时调度，有限次数，禁用/关闭清理，并补测试 | check: `pnpm test`（含新测试） + `pnpm run check` — entry 1
 - [ ] 2. 新增 DeepWiki Provider（`providers/deepwiki`：global streamable-http、augment、无凭据 + skill），catalog/check 覆盖 | check: `pnpm run check && pnpm test`
 - [ ] 3. 新增 Context7 Provider（`providers/context7`：global streamable-http、augment、API key 可选/headers 凭据说明 + skill） | deps: 2 | check: `pnpm run check && pnpm test`
-- [ ] 4. Sidegraph 启用 `toolLoading: "on-demand"`，14 个技能/文档说明先 `load_tools`，记录真实宿主验证结果 | check: `pnpm run check && pnpm test` + 宿主探测
+- [x] 4. Sidegraph 启用 `toolLoading: "on-demand"`，14 个技能/文档说明先 `load_tools`，记录真实宿主验证结果 | check: `pnpm run check && pnpm test` + 宿主探测 — entry 2
 - [ ] 5. 支持 skill-only Provider（无 MCP 声明）并加入 `context-engineering` skill pack，catalog/check 通过 | deps: 1 | check: `pnpm run check && pnpm test`
 - [ ] 6. guard Provider：按上游可验证性在 Semgrep / ast-grep 中二选一实现，或记录上游不可验证并延后 | check: `pnpm run check && pnpm test` + 上游探测
 
@@ -31,3 +31,11 @@
 - Did: 修改 `packages/sdk/src/scopes/shared.js`、`global.js`、`project.js`、`session.js`、`packages/sdk/src/hub.js`；在 `packages/sdk/test/hub.test.mjs` 增加 4 项测试（自动恢复、凭据不重试、禁用取消、次数上限与手动重置）；测试 harness 增加 `autoRetryDelaysMs` 与 register 计数。
 - Evidence: `node --test packages/sdk/test/hub.test.mjs` → 31 tests / 31 pass / 0 fail；`pnpm test` → 133 pass / 0 fail；`pnpm run check` → exit 0，`OK: 4 providers, 17 skills`。
 - Outcome: done（真实 DSH 宿主中的 failed 自动恢复仅由 fake mcpManager 单测覆盖，尚未真机触发；记入未验证项）。
+
+## 2. Sidegraph 工具按需加载
+
+- Saw: `providers/sidegraph/provider.json` 仍是 `toolLoading: "eager"`；所有 14 个技能共享的 `skillNote` 只写工具命名映射，不知道需要先加载工具。DSH `dsh-mcp-client` 的 `config.ts` 支持 `toolLoading: 'on-demand'`，`tool-loading.ts` 会注册 `mcp__<server>__load_tools` 并把可加载工具目录放进系统提示（从本机 `app.asar` 提取源码核对）。
+- Decided: 仅改 Sidegraph 的 `toolLoading` 为 `on-demand`，并在共享 `skillNote` 里说明先 `mcp__{{server}}__load_tools`（`tools` 数组为原始工具名）；不逐个改 14 个 SKILL.md；README 的 Sidegraph 行同步说明按需加载。这样所有 Sidegraph 技能自动获得同一段运行说明。
+- Did: 修改 `providers/sidegraph/provider.json`（`toolLoading` + `skillNote`）与 `README.md`（Sidegraph 行）；未改 SDK、测试或其他 provider。
+- Evidence: `node scripts/check.mjs` → exit 0（4 providers, 17 skills）；`node --test packages/sdk/test/catalog.test.mjs` → 3/3 pass；`pnpm test` → 133/133 pass（与 entry 1 合并后）；`pnpm run check` → exit 0。
+- Outcome: done（真实 DSH 会话中的 on-demand 工具加载未实跑，仅核对宿主源码与静态/单测门禁；记入未验证项）。
