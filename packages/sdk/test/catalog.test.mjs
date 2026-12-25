@@ -10,7 +10,7 @@ import { buildMcpEntry } from '../src/scopes/shared.js'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 
-test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, DeepWiki, and Context7 with their skills', () => {
+test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, DeepWiki, Context7, and Semgrep with their skills', () => {
   const { providers, problems } = loadCatalog(root)
   assert.deepEqual(problems, [])
   const codegraph = providers.find(provider => provider.id === 'codegraph')
@@ -18,11 +18,13 @@ test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, DeepWiki
   const serena = providers.find(provider => provider.id === 'serena')
   const deepwiki = providers.find(provider => provider.id === 'deepwiki')
   const context7 = providers.find(provider => provider.id === 'context7')
+  const semgrep = providers.find(provider => provider.id === 'semgrep')
   assert.ok(codegraph)
   assert.ok(sidegraph)
   assert.ok(serena)
   assert.ok(deepwiki)
   assert.ok(context7)
+  assert.ok(semgrep)
   assert.equal(codegraph.serverName, 'codegraph')
   assert.deepEqual(codegraph.skills.map(skill => skill.name), ['codegraph-explore'])
   assert.equal(sidegraph.skills.length, 14)
@@ -71,6 +73,17 @@ test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, DeepWiki
   assert.equal(context7.mcp.url, 'https://mcp.context7.com/mcp')
   assert.equal(context7.mcp.command, undefined)
   assert.deepEqual(context7.skills.map(skill => skill.name), ['context7-usage'])
+
+  assert.equal(semgrep.scope, 'project')
+  assert.equal(semgrep.projectRoot, 'git')
+  assert.equal(semgrep.category, 'guard')
+  assert.deepEqual(semgrep.risks, ['host-exec'])
+  assert.equal(semgrep.mcp.transport, 'stdio')
+  assert.equal(semgrep.mcp.command, 'uvx')
+  assert.ok(semgrep.mcp.args.includes('semgrep==1.190.0'))
+  assert.deepEqual(semgrep.mcp.args.slice(-2), ['semgrep', 'mcp'])
+  assert.equal(semgrep.mcp.toolLoading, 'on-demand')
+  assert.deepEqual(semgrep.skills.map(skill => skill.name), ['semgrep-scan'])
 })
 
 test('hyphenated MCP tool placeholders and hosted credential templates are preserved', () => {

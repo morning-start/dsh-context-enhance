@@ -8,6 +8,7 @@
  */
 import { codegraphLifecycle } from './codegraph.js'
 import { contextModeLifecycle } from './context-mode.js'
+import { semgrepLifecycle } from './semgrep.js'
 import { serenaLifecycle } from './serena.js'
 import { sidegraphLifecycle } from './sidegraph.js'
 
@@ -17,6 +18,7 @@ export const toolLifecycles = Object.freeze({
   serena: serenaLifecycle,
   sidegraph: sidegraphLifecycle,
   'context-mode': contextModeLifecycle,
+  semgrep: semgrepLifecycle,
 })
 
 /** Tools with a project stage (allowed values of `provider.bootstrap`). */

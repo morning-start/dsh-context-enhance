@@ -5,7 +5,7 @@
 
 - npm：`@morning-start/dsh-context-enhance`（根 bundle）、`@morning-start/dsh-context-enhance-sdk`（SDK）
 - 本地目录名可能仍是 `dsh-context-lighten`
-- 内置 Provider：CodeGraph、Serena、Sidegraph、Context Mode
+- 内置 Provider：CodeGraph、Serena、Sidegraph、Context Mode、DeepWiki、Context7、Semgrep（guard）
 
 ## 与 dsh-context-forge 的职责边界
 

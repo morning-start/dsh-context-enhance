@@ -13,7 +13,7 @@
 - [x] 3. 新增 Context7 Provider（`providers/context7`：global streamable-http、augment、API key 可选/headers 凭据说明 + skill） | deps: 2 | check: `pnpm run check && pnpm test` — entry 4
 - [x] 4. Sidegraph 启用 `toolLoading: "on-demand"`，14 个技能/文档说明先 `load_tools`，记录真实宿主验证结果 | check: `pnpm run check && pnpm test` + 宿主探测 — entry 2
 - [ ] 5. 支持 skill-only Provider（无 MCP 声明）并加入 `context-engineering` skill pack，catalog/check 通过 | deps: 1 | check: `pnpm run check && pnpm test`
-- [ ] 6. guard Provider：按上游可验证性在 Semgrep / ast-grep 中二选一实现，或记录上游不可验证并延后 | check: `pnpm run check && pnpm test` + 上游探测
+- [x] 6. guard Provider：按上游可验证性在 Semgrep / ast-grep 中二选一实现，或记录上游不可验证并延后 | check: `pnpm run check && pnpm test` + 上游探测 — entry 5
 
 ## Dispatch
 
@@ -55,3 +55,11 @@
 - Did: 新增 `providers/context7/provider.json`、`providers/context7/skills/usage/SKILL.md`；改 `packages/sdk/src/skills.js`、`packages/sdk/src/scopes/shared.js`；更新 `README.md`、`docs/PROVIDERS.md`；更新 `catalog.test.mjs` / `contracts.test.mjs` 并新增连字符占位符与 `expandTemplates` 透传测试。
 - Evidence: `node tmp/probe-context7-mcp.mjs` → init 200，工具 schema 与上述一致；`pnpm run check` → exit 0，`OK: 6 providers, 19 skills`；`pnpm test` → 134 pass / 0 fail。
 - Outcome: done（Context7 仅直接验证 initialize/tools/list；未在真实 DSH 会话中调用 `query-docs`，也未配置 API key/OAuth；真实调用记入未验证项）。
+
+## 5. Semgrep guard Provider
+
+- Saw: `guard` 类别与样式已存在但无内置 Provider。只读探测确认本机有 `uv/uvx`，没有 `semgrep`/`ast-grep`/Python；PyPI `semgrep==1.190.0` 含 `mcp` 依赖并发布 win_amd64 wheel，官方 `semgrep mcp` 默认 stdio、本地扫描无需账号；`semgrep/mcp` 旧仓已 archived，`semgrep-mcp` 已 deprecated。`ast-grep/ast-grep-mcp` 仍是实验性独立仓、无 PyPI/npm 官方包、需另装 ast-grep CLI，暂不选。Semgrep 源码要求 workspace 为项目目录（否则拒绝扫描 home），因此用 `project` scope + `projectRoot: git`；9 个工具中本地扫描/规则/语言/AST 工具可用，平台工具需 token/daemon。
+- Decided: 选 Semgrep 作为第一个 guard Provider：`providers/semgrep/provider.json`（`category: guard`、`risks: ["host-exec"]`、`scope: project`、`projectRoot: git`、`toolLoading: on-demand`、`uvx --from semgrep==1.190.0 --python 3.13 semgrep mcp`）；新增 `builtin/tools/semgrep.js` machine-only lifecycle（只要求 `uv`，不建项目产物、不加 bootstrap 阶段），在 `builtin/tools/index.js` 注册；新增 `semgrep-scan` 技能，说明先 `load_tools`、限制扫描在项目内、平台工具需 token、不要自动修代码。
+- Did: 新增 `providers/semgrep/**`、`builtin/tools/semgrep.js`；改 `builtin/tools/index.js`；更新 `README.md`、`AGENTS.md`、`catalog.test.mjs`、`contracts.test.mjs`、`host-tools.test.mjs`、`lifecycle.test.mjs`。
+- Evidence: `pnpm run check` → exit 0，`OK: 7 providers, 20 skills`；`pnpm test` → 134 pass / 0 fail（含 conformance 遍历全部 Provider、machine 前置检查与 catalog 断言）。上游探测记录：`semgrep==1.190.0` 的 `mcp` 依赖、`semgrep mcp` 子命令与 Windows wheel；未安装/未运行 semgrep 本身。
+- Outcome: done（Semgrep 的 `uvx` 首次下载、真实 stdio 握手、工具列表与扫描调用未实跑；记入未验证项）。

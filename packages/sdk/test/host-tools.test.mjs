@@ -106,7 +106,7 @@ test('host tool contract: required parts depend on managed; built-in definitions
   assert.equal(hostToolOf('node').managed, false)
 
   // Every host prerequisite named by a tool lifecycle must have a host tool definition.
-  for (const id of ['codegraph', 'serena', 'sidegraph', 'context-mode']) {
+  for (const id of ['codegraph', 'serena', 'sidegraph', 'context-mode', 'semgrep']) {
     const lifecycle = toolLifecycleOf(providerOf(id))
     for (const key of lifecycle.requires) assert.ok(hostToolOf(key), `${id} requires unknown host tool ${key}`)
   }
