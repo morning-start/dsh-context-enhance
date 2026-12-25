@@ -363,6 +363,14 @@ export function createGlobalScope({ host, providers }) {
     result.phase = summary.phase
     if (summary.toolCount !== undefined) result.toolCount = summary.toolCount
     if (summary.message !== undefined) result.message = summary.message
+    if (summary.retryable !== undefined) {
+      // Auto-reconnect only while this provider is actually wanted: no live
+      // session uses it => keep the idle/off state quiet, and reused external
+      // servers are the host's responsibility to restart.
+      result.retryable = summary.retryable === true
+        && rec.source !== 'external'
+        && rec.users.size > 0
+    }
     return result
   }
 

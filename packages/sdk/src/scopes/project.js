@@ -285,7 +285,12 @@ export function createProjectScope({ host, providers }) {
         const count = tools.filter(name => name.startsWith(prefix)).length
         return { phase: 'ready', toolCount: summary.toolCount ?? count, message: null }
       }
-      return { phase: summary.phase, message: summary.message ?? null, toolCount: null }
+      return {
+        phase: summary.phase,
+        message: summary.message ?? null,
+        toolCount: null,
+        retryable: summary.retryable === true && inst.users.size > 0,
+      }
     }
     if (inst.mcpDisposer === undefined) {
       // Enabled and assigned, but its initialization gate has not let the
@@ -433,6 +438,7 @@ export function createProjectScope({ host, providers }) {
         toolCount: summary.toolCount ?? null,
         message: summary.message ?? null,
         agents: inst.users.size,
+        retryable: summary.retryable === true,
       }
     })
     result.instances = entries
@@ -443,6 +449,7 @@ export function createProjectScope({ host, providers }) {
     if (failed !== undefined) {
       result.phase = 'failed'
       result.message = failed.message
+      result.retryable = failed.retryable === true
     } else if (reconnecting !== undefined) {
       result.phase = 'reconnecting'
       result.message = reconnecting.message

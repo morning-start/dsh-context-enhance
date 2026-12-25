@@ -29,6 +29,9 @@ export const ROW_ID = 'dsh-context-enhance'
 export { HubError }
 export { LIMIT_SPECS }
 
+/** Delays before automatic reconnects of a failed MCP connection. */
+export const DEFAULT_AUTO_RETRY_DELAYS_MS = Object.freeze([2000, 5000, 15000])
+
 /** Message injected into the next model step (user role, own source kind). */
 function injectedMessage(text, providerId) {
   return { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'context-enhance', provider: providerId } }
@@ -73,6 +76,7 @@ export function createHub({
   runHook,
   bootstrap,
   setupDomain,
+  autoRetryDelaysMs = DEFAULT_AUTO_RETRY_DELAYS_MS,
 }) {
   /** Live agents and the scoped context created for them. */
   const agents = new Map()
@@ -80,6 +84,10 @@ export function createHub({
   let closed = false
   let chain = Promise.resolve()
   let started = false
+  const autoRetryDelays = (Array.isArray(autoRetryDelaysMs) ? autoRetryDelaysMs : DEFAULT_AUTO_RETRY_DELAYS_MS)
+    .filter(delay => typeof delay === 'number' && Number.isFinite(delay) && delay > 0)
+  const autoRetryTimers = new Map()
+  const autoRetryAttempts = new Map()
 
   /**
    * Registered providers in display order. Mutated in place on runtime
@@ -627,6 +635,95 @@ export function createHub({
     }
   }
 
+  function clearAutoRetryTimer(id) {
+    const timer = autoRetryTimers.get(id)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      autoRetryTimers.delete(id)
+    }
+  }
+
+  function resetAutoRetry(id) {
+    clearAutoRetryTimer(id)
+    autoRetryAttempts.delete(id)
+  }
+
+  function resetAutoRetries() {
+    for (const id of [...autoRetryTimers.keys()]) clearAutoRetryTimer(id)
+    autoRetryAttempts.clear()
+  }
+
+  function currentProviderView(provider, byName, tools) {
+    if (provider.runtime?.kind === 'external') return { phase: enabledOf(provider.id) ? 'ready' : 'off' }
+    try {
+      return strategyFor(provider).view(provider, { byName, tools })
+    } catch (error) {
+      warn(`[context-enhance] auto-retry view failed for ${provider.id}: ${messageOf(error)}`)
+      return undefined
+    }
+  }
+
+  /** Reconnect failed MCP instances with a bounded backoff; never retry credentials/authorization. */
+  function scheduleAutoRetries() {
+    if (closed || autoRetryDelays.length === 0) {
+      resetAutoRetries()
+      return
+    }
+    let list = []
+    try { list = ctx.mcpManager.list() } catch (error) { warn(`[context-enhance] could not list MCP servers: ${messageOf(error)}`) }
+    const byName = new Map(list.map(entry => [entry.name, entry]))
+    const tools = toolNames()
+    const enabled = new Set()
+    for (const provider of providerList) {
+      if (provider.runtime?.kind === 'external' || !enabledOf(provider.id)) continue
+      const view = currentProviderView(provider, byName, tools)
+      if (view === undefined) continue
+      enabled.add(provider.id)
+      if (view.phase === 'failed' && view.retryable === true) {
+        const attempts = autoRetryAttempts.get(provider.id) ?? 0
+        if (attempts >= autoRetryDelays.length) {
+          clearAutoRetryTimer(provider.id)
+          continue
+        }
+        if (!autoRetryTimers.has(provider.id)) {
+          const delay = autoRetryDelays[attempts]
+          const timer = setTimeout(() => { void runAutoRetry(provider) }, delay)
+          if (typeof timer.unref === 'function') timer.unref()
+          autoRetryTimers.set(provider.id, timer)
+        }
+        continue
+      }
+      clearAutoRetryTimer(provider.id)
+      if (view.phase === 'ready' || view.phase === 'waiting' || view.phase === 'failed') {
+        // Ready ends this failure streak. Idle/waiting or a non-retryable
+        // failure (credentials/authorization) starts fresh on the next use.
+        autoRetryAttempts.delete(provider.id)
+      }
+    }
+    for (const id of [...autoRetryTimers.keys()]) if (!enabled.has(id)) clearAutoRetryTimer(id)
+    for (const id of [...autoRetryAttempts.keys()]) if (!enabled.has(id)) autoRetryAttempts.delete(id)
+  }
+
+  async function runAutoRetry(provider) {
+    autoRetryTimers.delete(provider.id)
+    if (closed || !enabledOf(provider.id)) return
+    let list = []
+    try { list = ctx.mcpManager.list() } catch (error) { warn(`[context-enhance] could not list MCP servers: ${messageOf(error)}`) }
+    const byName = new Map(list.map(entry => [entry.name, entry]))
+    const view = currentProviderView(provider, byName, toolNames())
+    if (view === undefined || view.phase !== 'failed' || view.retryable !== true) return
+    const attempts = autoRetryAttempts.get(provider.id) ?? 0
+    if (attempts >= autoRetryDelays.length) return
+    autoRetryAttempts.set(provider.id, attempts + 1)
+    warn(`[context-enhance] auto-retry ${provider.id} (${attempts + 1}/${autoRetryDelays.length})`)
+    try {
+      await strategyFor(provider).retry(provider)
+    } catch (error) {
+      warn(`[context-enhance] auto-retry failed for ${provider.id}: ${messageOf(error)}`)
+    }
+    scheduleAutoRetries()
+  }
+
   async function reconcileOnce() {
     if (closed) return
     syncAgentsFromService()
@@ -635,6 +732,7 @@ export function createHub({
       await strategy.reconcile()
       if (closed) return
     }
+    scheduleAutoRetries()
   }
 
   /** Serialize every reconciliation; return a promise for this turn's pass. */
@@ -813,6 +911,7 @@ export function createHub({
   async function retry(id) {
     const provider = requireProvider(id)
     if (!enabledOf(id)) throw new HubError(ErrorCodes.NOT_ENABLED, '该 provider 尚未开启', 400)
+    resetAutoRetry(id)
     const external = provider.runtime?.kind === 'external'
     if (hasBootstrap && typeof bootstrap.retryProvider === 'function') {
       // Restart failed/skipped/manual-install initializations first; the
@@ -873,6 +972,7 @@ export function createHub({
   }
 
   async function shutdown() {
+    resetAutoRetries()
     for (const strategy of strategies.values()) {
       try { await strategy.shutdown() } catch (error) { warn(`[context-enhance] ${strategy.scope} shutdown failed: ${messageOf(error)}`) }
     }

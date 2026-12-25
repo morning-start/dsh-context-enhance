@@ -122,15 +122,22 @@ export function summarizeStatus(status) {
     case 'reconnecting':
       return { phase: 'reconnecting', message: status.lastError ?? null }
     case 'failed':
-      return { phase: 'failed', message: status.lastError ?? (status.reason === 'load' ? '加载失败' : status.reason) ?? '连接失败' }
+      return {
+        phase: 'failed',
+        message: status.lastError ?? (status.reason === 'load' ? '加载失败' : status.reason) ?? '连接失败',
+        // A failed connection may heal after a transient startup error. Waiting
+        // for credentials/authorization cannot be fixed by reconnecting, so it
+        // must stay a user action rather than enter the automatic retry loop.
+        retryable: true,
+      }
     case 'disabled':
       return { phase: 'error', message: 'MCP 服务处于禁用状态' }
     case 'waiting-credentials':
-      return { phase: 'failed', message: status.lastError ?? '等待凭据' }
+      return { phase: 'failed', message: status.lastError ?? '等待凭据', retryable: false }
     case 'waiting-authorization':
-      return { phase: 'failed', message: status.lastError ?? '等待授权' }
+      return { phase: 'failed', message: status.lastError ?? '等待授权', retryable: false }
     case 'closed':
-      return { phase: 'failed', message: 'MCP 连接已关闭' }
+      return { phase: 'failed', message: 'MCP 连接已关闭', retryable: false }
     default:
       return { phase: 'starting', message: null }
   }

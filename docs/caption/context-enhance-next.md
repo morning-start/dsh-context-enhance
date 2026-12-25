@@ -1,0 +1,33 @@
+# Caption: Context Enhance 下一批（连接恢复 + 文档 Provider + 懒加载）
+
+- Task: 按上一轮已批准的方向，在当前仓库 `dsh-context-enhance` 落地下一批能力：失败 MCP 连接自动重试、DeepWiki / Context7 文档类 Provider、Sidegraph 按需工具加载、skill-only Provider 支持、guard Provider；不越界实现 forge 的压缩/记忆能力。
+- Criteria: 1) 失败连接有有界自动重试，等待凭据/授权不自动重试，禁用或关闭后不再重试，并有测试；2) DeepWiki 与 Context7 作为 `augment` / `global` Provider 可被 catalog 加载，各自带使用 skill，check 与 tests 通过；3) Sidegraph 的 `toolLoading` 改为 `on-demand`，技能与文档说明先加载工具；4) 允许无 MCP 的纯 skills Provider，且加入一个 `context-engineering` skill Pack；5) guard 类别至少有一个 Provider 或明确记录上游不可验证而延后；6) 全程不新增记忆/历史压缩逻辑，边界符合 AGENTS.md，最终 `pnpm run check` 与 `pnpm test` 全绿。
+- Gate: `pnpm run check && pnpm test`（根目录）；涉及真实宿主行为项另记录真机/探测证据；无法真机验证的项在 ledger 标 unverified。
+- Flow: changing code
+- Approved: 2026-12-25 用户回复“可以，开始吧”，批准上一轮列出的 1–6 项（连接自动重连、DeepWiki、Context7 + hosted 凭据、Sidegraph on-demand、skill-only + context-engineering、guard provider）。
+
+## Plan
+
+- [x] 1. 失败 MCP 连接自动退避重试：仅在 `phase=failed` 且可重试（非 waiting-credentials / waiting-authorization）时调度，有限次数，禁用/关闭清理，并补测试 | check: `pnpm test`（含新测试） + `pnpm run check` — entry 1
+- [ ] 2. 新增 DeepWiki Provider（`providers/deepwiki`：global streamable-http、augment、无凭据 + skill），catalog/check 覆盖 | check: `pnpm run check && pnpm test`
+- [ ] 3. 新增 Context7 Provider（`providers/context7`：global streamable-http、augment、API key 可选/headers 凭据说明 + skill） | deps: 2 | check: `pnpm run check && pnpm test`
+- [ ] 4. Sidegraph 启用 `toolLoading: "on-demand"`，14 个技能/文档说明先 `load_tools`，记录真实宿主验证结果 | check: `pnpm run check && pnpm test` + 宿主探测
+- [ ] 5. 支持 skill-only Provider（无 MCP 声明）并加入 `context-engineering` skill pack，catalog/check 通过 | deps: 1 | check: `pnpm run check && pnpm test`
+- [ ] 6. guard Provider：按上游可验证性在 Semgrep / ast-grep 中二选一实现，或记录上游不可验证并延后 | check: `pnpm run check && pnpm test` + 上游探测
+
+## Dispatch
+
+| child | 项 | 写范围 | gate |
+|---|---|---|---|
+| sidegraph-ondemand | 4 | `providers/sidegraph/provider.json`（可含 Sidegraph 说明；不碰 SDK/tests） | `node scripts/check.mjs` + `node --test packages/sdk/test/catalog.test.mjs` |
+| guard-probe | 6（分析） | 只读，不写文件 | 输出带证据的上游探测结论 |
+
+本波选择：只派发 4（写）和 6（只读分析）；1 由本 agent 直接做，2/3/5 共享 SDK/catalog 测试文件，留到后续串行。
+
+## 1. 失败 MCP 连接自动退避重试
+
+- Saw: `summaryStatus` 把 `failed`、`waiting-credentials`、`waiting-authorization` 都映成 `phase: failed`，无法区分是否可自动重试；Hub 只有手动 `retry(id)`，`mcpManager.watch` 只触发 `reconcile`，没有自动恢复路径；基线 `pnpm test` 129 项、`pnpm run check` 通过。
+- Decided: 在 `summarize_status` 增加 `retryable`（只有真 `failed` 为 true；凭据/授权/closed 为 false）；global/project/session 的 view 仅在“失败 + 可重试 + 有活跃使用者 + 非 external”时暴露 `retryable`；Hub 按 `DEFAULT_AUTO_RETRY_DELAYS_MS = [2000, 5000, 15000]` 做有界退避重试（`createHub` 可用 `autoRetryDelaysMs` 注入测试延迟），成功/空闲/禁用/手动重试时重置，关闭时清空定时器；不重试 waiting-credentials / waiting-authorization。
+- Did: 修改 `packages/sdk/src/scopes/shared.js`、`global.js`、`project.js`、`session.js`、`packages/sdk/src/hub.js`；在 `packages/sdk/test/hub.test.mjs` 增加 4 项测试（自动恢复、凭据不重试、禁用取消、次数上限与手动重置）；测试 harness 增加 `autoRetryDelaysMs` 与 register 计数。
+- Evidence: `node --test packages/sdk/test/hub.test.mjs` → 31 tests / 31 pass / 0 fail；`pnpm test` → 133 pass / 0 fail；`pnpm run check` → exit 0，`OK: 4 providers, 17 skills`。
+- Outcome: done（真实 DSH 宿主中的 failed 自动恢复仅由 fake mcpManager 单测覆盖，尚未真机触发；记入未验证项）。

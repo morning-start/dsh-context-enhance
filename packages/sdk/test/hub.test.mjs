@@ -37,6 +37,7 @@ function createEnv({
   configValues = {},
   bootstrap,
   mountCollisions = [],
+  autoRetryDelaysMs,
 } = {}) {
   const configState = { enabled: { ...initialEnabled }, ...configValues }
   const servers = new Map(serverList.map(server => [
@@ -55,6 +56,7 @@ function createEnv({
   const indexed = []
   const internalCalls = []
   let restarts = 0
+  let registers = 0
 
   const env = {
     configState, servers, registered, globalSkills, toolNames, liveAgents, writes, warnings,
@@ -63,6 +65,7 @@ function createEnv({
     hub: null, settings: null,
     get restarts() { return restarts },
     get restarted() { return env._restarted },
+    get registers() { return registers },
   }
 
   const toolsRegistry = {
@@ -104,6 +107,7 @@ function createEnv({
       list: () => [...servers.values()].map(server => ({ name: server.name, configured: server.configured, status: server.status })),
       register(name, entry) {
         if (servers.has(name)) throw new Error(`MCP server name "${name}" is taken`)
+        registers += 1
         const record = {
           name,
           configured: false,
@@ -175,6 +179,7 @@ function createEnv({
   env.hub = createHub({
     ctx, config, providers: providerList.map(provider => provider.lifecycle === undefined ? { ...provider, lifecycle: toolLifecycleOf(provider) } : provider), version: '0.1.0', idleTtlMs, scopeDefinitions, runHook, pipelines,
     ...(bootstrap === undefined ? {} : { bootstrap }),
+    ...(autoRetryDelaysMs === undefined ? {} : { autoRetryDelaysMs }),
     createScope: (_context, agent) => ({
       ctx: { skills: agent.ctx.skills, tools: agent.ctx.tools },
       dispose: async () => {},
@@ -432,6 +437,103 @@ test('retrying a standalone external server never asks the manager to restart an
     assert.equal(view.mcpSource, 'external')
     assert.equal(view.phase, 'ready')
     assert.equal(env.restarts, 0, 'a standalone row is not restarted through the manager')
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('a failed hub MCP connection is retried automatically, then recovers', async () => {
+  const env = createEnv({ autoRetryDelaysMs: [10] })
+  try {
+    env.hub.start()
+    await env.hub.setEnabled('codegraph', true)
+    const agent = env.addAgent('a', '/tmp/a')
+    env.claim(agent)
+    const first = env.registers
+    env.servers.get('codegraph').status = { state: 'failed', reason: 'load', lastError: 'boom' }
+    let view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+    assert.equal(view.phase, 'failed')
+    assert.equal(view.retryable, true)
+
+    await env.hub.reconcile()
+    assert.equal(env.registers, first, 'the retry waits for its backoff')
+    await env.wait(25)
+    assert.equal(env.registers, first + 1, 'one automatic reconnect was registered')
+    view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+    assert.equal(view.phase, 'starting')
+
+    env.connect('codegraph', ['codegraph_explore'])
+    await env.hub.reconcile()
+    view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+    assert.equal(view.phase, 'ready')
+    assert.equal(view.toolCount, 1)
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('waiting for credentials or authorization is never auto-retried', async () => {
+  for (const state of ['waiting-credentials', 'waiting-authorization']) {
+    const env = createEnv({ autoRetryDelaysMs: [5] })
+    try {
+      env.hub.start()
+      await env.hub.setEnabled('codegraph', true)
+      env.claim(env.addAgent('a', '/tmp/a'))
+      const before = env.registers
+      env.servers.get('codegraph').status = { state, lastError: 'need user action' }
+      const view = env.hub.state().providers.find(provider => provider.id === 'codegraph')
+      assert.equal(view.phase, 'failed')
+      assert.equal(view.retryable, false)
+      await env.hub.reconcile()
+      await env.wait(20)
+      assert.equal(env.registers, before, `${state} must stay a manual action`)
+    } finally {
+      await env.dispose()
+    }
+  }
+})
+
+test('disabling a failed provider cancels its pending automatic retry', async () => {
+  const env = createEnv({ autoRetryDelaysMs: [25] })
+  try {
+    env.hub.start()
+    await env.hub.setEnabled('codegraph', true)
+    env.claim(env.addAgent('a', '/tmp/a'))
+    const before = env.registers
+    env.servers.get('codegraph').status = { state: 'failed', lastError: 'boom' }
+    await env.hub.reconcile()
+    await env.hub.setEnabled('codegraph', false)
+    await env.wait(40)
+    assert.equal(env.registers, before, 'no reconnect after the switch is off')
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('automatic retries are bounded, and a manual retry starts a new budget', async () => {
+  const env = createEnv({ autoRetryDelaysMs: [8, 8] })
+  try {
+    env.hub.start()
+    await env.hub.setEnabled('codegraph', true)
+    env.claim(env.addAgent('a', '/tmp/a'))
+    const first = env.registers
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      env.servers.get('codegraph').status = { state: 'failed', reason: 'load', lastError: 'still broken' }
+      await env.hub.reconcile()
+      await env.wait(20)
+      assert.equal(env.registers, first + attempt, `automatic attempt ${attempt}`)
+    }
+    env.servers.get('codegraph').status = { state: 'failed', reason: 'load', lastError: 'still broken' }
+    await env.hub.reconcile()
+    await env.wait(20)
+    assert.equal(env.registers, first + 2, 'the retry budget is exhausted')
+
+    await env.hub.retry('codegraph')
+    assert.equal(env.registers, first + 3, 'manual retry registers again')
+    env.servers.get('codegraph').status = { state: 'failed', reason: 'load', lastError: 'still broken' }
+    await env.hub.reconcile()
+    await env.wait(20)
+    assert.equal(env.registers, first + 4, 'manual retry resets the automatic budget')
   } finally {
     await env.dispose()
   }
