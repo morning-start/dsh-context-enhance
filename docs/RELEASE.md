@@ -10,7 +10,7 @@
 ## 发版步骤
 
 1. 把根 `package.json` 与 `packages/sdk/package.json` 的 `version` 改成同一个新版本 `X.Y.Z`
-   （当前仓库是 `0.2.0`，但该版本已经发布过根包；下一次发版请直接从 `0.3.0` 开始）。
+   （当前仓库版本为 `0.3.0`；下一次发版把两者一起改成同一个新版本）。
 2. `pnpm install`（确认 workspace 链接正常；通常 lockfile 无需变化）、`pnpm run check` 全部通过。
 3. 提交后打 tag 并推送：
 
@@ -31,9 +31,9 @@
 ## 凭据
 
 - 首选仓库 secret `NPM_TOKEN`（如果配置了）；否则走 OIDC Trusted Publishing。
-- Trusted Publisher 是**每个包单独配置**的。根包 `@morning-start/dsh-context-enhance` 已配置
-  （workflow `release.yml`，仓库 `morning-start/dsh-context-enhance`）。
-  **新增的 SDK 包需要在 npmjs.com 上为它单独添加 Trusted Publisher**：
+- Trusted Publisher 是**每个包单独配置**的。根包 `@morning-start/dsh-context-enhance` 与
+  SDK 包 `@morning-start/dsh-context-enhance-sdk` 均已配置（workflow `release.yml`，仓库
+  `morning-start/dsh-context-enhance`，权限 `createPackage` + `createStagedPackage`）：
 
   | 字段 | 值 |
   |---|---|
@@ -42,8 +42,8 @@
   | Workflow filename | `release.yml` |
   | Environment | 留空 |
 
-  在完成这一步（或配置 `NPM_TOKEN` secret）之前，SDK 的发布步骤会因为匿名而失败（404 / ENEEDAUTH）；
-  根包的发布步骤不会被跳过——失败会直接报错。
+  仍可用 `npm trust list <package>`（需要账号 2FA）核对；新增包或改包名/仓库后需要为新包
+  重新配置，旧的信任不会跟过来。
 - 本地非 CI 发布（需要 npm 账号具备 2FA / bypass-2FA token）：在 `packages/sdk` 与根目录分别
   `pnpm publish --no-git-checks --access public`（顺序同上；需先 `NPM_TOKEN` 登录并显式指定
   `--registry=https://registry.npmjs.org`）。
@@ -69,5 +69,6 @@ tar -xOf /tmp/pack-root/*.tgz package/package.json | grep dsh-context-enhance-sd
 - `release.yml` 由 `dsh-plugin-creator` 模板生成；本仓库把它改成了 workspace 双包发布，仍需保留
   `release:pipeline` 规则要求的要素（`v*` tag 触发、tag 与 `package.json` version 比对、
   `npm publish`、`gh release create`、`concurrency`、`id-token: write`、不按 token 条件跳过步骤）。
-- 2026-12-23 的自动初始化与 workspace 改造之后**尚未发布新版本**；本地验证见
-  [README](../README.md) 的验证记录。
+- `0.3.0` 是 2026-12-23 自动初始化与 workspace 改造之后的第一个锁步版本：根包与 SDK
+  由 tag → `release.yml` 用 OIDC 发布（两包的 Trusted Publisher 均已配置）；0.2.0 的 SDK
+  是本地首次引导发布（`--access public --provenance=false`）。

@@ -598,9 +598,9 @@ dsh_sandbox { action: 'start',  name: 'context-enhance-dev' }
   tarball 后，`import { loadCatalog, createBootstrap, createHub, ROW_ID }` 从 SDK 正常工作。
   沙盒 `enhance` 重启并发送一条消息：插件加载成功（`/state` 200），CodeGraph / Serena /
   Sidegraph 仍自动初始化到 `ready`，MCP 1 / 22 / 27 个工具。
-- 尚未发布：根包 0.2.0 已在 npm 上；下一次发版需把根包与 SDK 一起升到同一新版本（例如
-  `0.3.0`），并在 npm 上为 `@morning-start/dsh-context-enhance-sdk` 单独配置 Trusted
-  Publisher（当前只配了根包）或提供 `NPM_TOKEN` secret。真实的双包 OIDC 发布未验证。
+- 发布状态（2026-12-25 更新）：根包 0.2.0 已在 npm 上；SDK 0.2.0 已通过本地引导发布
+  （public，无 provenance）；两个包的 Trusted Publisher 均已配置（`release.yml`）。
+  0.3.0 起由 tag → `release.yml` 的 OIDC 锁步发布，真实的双包 OIDC 发布待该 tag 验证。
 
 ### 项目初始化入口 `/enhance`（阶段 1，2026-12-24，沙盒真实验收）
 

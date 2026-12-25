@@ -1,6 +1,6 @@
 {
   "name": "@morning-start/dsh-context-enhance-sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Context Enhance SDK: the host-side provider runtime for the DSH Context Enhance bundle — catalog loading, the hub and its loading strategies, provider auto-initialization with install-command consent, DSH tool pipelines and the settings HTTP API.",
   "license": "MIT",
   "author": "morning-start",
