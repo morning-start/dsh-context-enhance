@@ -173,7 +173,13 @@ window.__ModuleLoader__.load({
 }
 .ce-main {
   box-sizing: border-box;
-  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+}
+.ce-main-inner {
+  box-sizing: border-box;
   max-width: 1000px;
   margin: 0 auto;
   padding: 18px 22px 28px;
@@ -1003,7 +1009,7 @@ window.__ModuleLoader__.load({
         // Full-page entry in the left sidebar; the settings section below stays
         // as a shortcut for users who open Settings first.
         function ContextEnhanceMain() {
-          return h('div', { className: 'ce-main' }, h(Page))
+          return h('div', { className: 'ce-main' }, h('div', { className: 'ce-main-inner' }, h(Page)))
         }
         slots.inject('main', () => slots.register({
           name: 'main',
