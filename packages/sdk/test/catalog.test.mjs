@@ -75,7 +75,7 @@ test('shipped catalog loads the built-in providers and their skills', () => {
   assert.deepEqual(context7.skills.map(skill => skill.name), ['context7-usage'])
 
   assert.equal(contextEngineering.scope, 'skills')
-  assert.equal(contextEngineering.category, 'augment')
+  assert.equal(contextEngineering.category, 'workflow')
   assert.equal(contextEngineering.mcp, undefined)
   assert.equal(contextEngineering.serverName, 'context-engineering')
   assert.deepEqual(contextEngineering.skills.map(skill => skill.name), ['context-engineering'])

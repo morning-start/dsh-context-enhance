@@ -366,9 +366,10 @@ test('a skills-only provider registers its skill without starting an MCP server'
     assert.equal(view.phase, 'ready')
     assert.equal(view.toolCount, null)
     assert.equal(view.mcpSource, null)
+    assert.equal(view.mcpTransport, null)
     assert.equal(env.registered.size, 0, 'no MCP process was started')
     assert.equal(env.globalSkills.has('context-engineering'), true)
-    assert.equal(view.presentation.badge.en, 'Skills')
+    assert.equal(view.presentation.badge.en, 'Skills only')
 
     state = await env.hub.setEnabled('context-engineering', false)
     view = state.providers.find(provider => provider.id === 'context-engineering')

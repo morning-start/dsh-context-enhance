@@ -7,10 +7,11 @@
 import { loc } from './scopes/shared.js'
 
 export const categories = {
-  augment: { label: loc('Context augmentation', '上下文增强') },
+  augment: { label: loc('Context sources', '上下文来源') },
   saving: { label: loc('Context saving', '上下文节省') },
   memory: { label: loc('Memory', '记忆') },
   guard: { label: loc('Guardrails', '护栏') },
+  workflow: { label: loc('Context workflow', '上下文工作流') },
 }
 
 export const risks = {

@@ -768,7 +768,7 @@ window.__ModuleLoader__.load({
                 className: 'ce-badge ce-badge-risk',
                 'data-risk': risk.id,
               }, pick(risk.label, lang) || risk.id)),
-              h('span', { key: 'mcp', className: 'ce-badge' }, 'MCP'),
+              ...(provider.mcpTransport ? [h('span', { key: 'mcp', className: 'ce-badge' }, 'MCP')] : []),
               h('span', { key: 'skills', className: 'ce-badge' }, t('badge.skills', { count: provider.skills.length })),
             ]),
             h('p', { key: 'desc', className: 'ce-card-desc' }, description),

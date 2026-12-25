@@ -12,7 +12,7 @@ import { loc } from './shared.js'
 export const skillsScopeId = 'skills'
 
 export const skillsPresentation = {
-  badge: loc('Skills', '技能'),
+  badge: loc('Skills only', '纯技能'),
   waiting: loc('Enabled · available in every session', '已开启 · 所有会话可用'),
   detail: loc(
     'Registers workflow skills only: no MCP server, no process and no external tools.',

@@ -758,6 +758,7 @@ export function createHub({
       homepage: provider.homepage ?? null,
       upstreamVersion: provider.upstreamVersion ?? null,
       requirements: provider.requirements ?? null,
+      mcpTransport: provider.mcp?.transport ?? null,
       skills: provider.skills.map(skill => ({ name: skill.name, description: skill.description })),
       enabled: enabledOf(provider.id),
       phase: 'off',
