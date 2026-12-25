@@ -42,6 +42,7 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "AGENTS.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "builtin"
