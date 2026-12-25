@@ -43,7 +43,8 @@
     "icon.svg",
     "README.md",
     "LICENSE",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "builtin"
   ],
   "dsh": {
     "bundle": {

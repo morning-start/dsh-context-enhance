@@ -15,17 +15,16 @@
  *      artifacts are still valid),
  *   6. snapshots for the Settings page (`setups()`).
  *
- * A tool only implements the lifecycle parts it has (`lifecycle/tools/*.js`
- * through `defineToolLifecycle`); nothing here knows what CodeGraph, Serena or
- * Sidegraph do.
+ * A tool only implements the lifecycle parts it has (`defineToolLifecycle`,
+ * carried on `provider.lifecycle` for packs registered through the
+ * integration layer); nothing here knows what any concrete provider does.
  */
-import { HubError } from '../errors.js'
+import { HubError, ErrorCodes } from '../errors.js'
 import { rootKey } from '../bootstrap/runner.js'
 import { canonicalDir, readSessionCwd } from '../scopes/shared.js'
 import { providerRootFor } from '../scopes/root.js'
 import { normalizeProbeResult } from './contract.js'
 import { createSetupLedger } from './ledger.js'
-import { toolLifecycleOf } from './tools/index.js'
 
 const ACTIVE_STATES = new Set(['checking', 'asking', 'running'])
 
@@ -66,7 +65,7 @@ export function createLifecycleService({
   providers,
   bootstrap,
   isEnabled = () => false,
-  lifecycleOf = toolLifecycleOf,
+  lifecycleOf = provider => provider?.lifecycle,
   getStorage,
   setupDomain,
   now = () => Date.now(),
@@ -272,12 +271,12 @@ export function createLifecycleService({
       const seen = new Set()
       for (const id of providerIds) {
         if (typeof id !== 'string' || id === '') {
-          throw new HubError('INVALID_PROVIDER', 'Provider id 必须是非空字符串', 400)
+          throw new HubError(ErrorCodes.INVALID_PROVIDER, 'Provider id 必须是非空字符串', 400)
         }
         if (seen.has(id)) continue
         seen.add(id)
         const provider = providerOf(id)
-        if (provider === undefined) throw new HubError('UNKNOWN_PROVIDER', `未知的 provider：${id}`, 404)
+        if (provider === undefined) throw new HubError(ErrorCodes.UNKNOWN_PROVIDER, `未知的 provider：${id}`, 404)
         candidates.push(provider)
       }
     } else {
@@ -290,11 +289,11 @@ export function createLifecycleService({
       const lifecycle = lifecycleOf(provider)
       if (!explicit && !enabledOf(provider.id)) continue
       if (!forStatus && !enabledOf(provider.id)) {
-        throw new HubError('NOT_ENABLED', `provider「${displayName(provider)}」尚未开启`, 400)
+        throw new HubError(ErrorCodes.NOT_ENABLED, `provider「${displayName(provider)}」尚未开启`, 400)
       }
       if (lifecycle === undefined || lifecycle.hasProject !== true) {
         if (explicit && !forStatus) {
-          throw new HubError('NOT_INITIALIZABLE', `provider「${displayName(provider)}」没有项目初始化阶段`, 400)
+          throw new HubError(ErrorCodes.NOT_INITIALIZABLE, `provider「${displayName(provider)}」没有项目初始化阶段`, 400)
         }
         noSetup.push({
           providerId: provider.id,
@@ -310,12 +309,12 @@ export function createLifecycleService({
         targetRoot = canonicalDir(root)
       } else {
         if (cwd === undefined) {
-          throw new HubError('NO_WORKDIR', '当前会话没有工作目录，无法确定要初始化哪个项目', 400)
+          throw new HubError(ErrorCodes.NO_WORKDIR, '当前会话没有工作目录，无法确定要初始化哪个项目', 400)
         }
         targetRoot = providerRootFor(provider, cwd)
       }
       if (targetRoot === undefined) {
-        throw new HubError('NO_WORKDIR', `无法为「${displayName(provider)}」解析项目目录`, 400)
+        throw new HubError(ErrorCodes.NO_WORKDIR, `无法为「${displayName(provider)}」解析项目目录`, 400)
       }
       targets.push({
         provider,
@@ -464,7 +463,15 @@ export function createLifecycleService({
   function ensure(provider, root, agent) {
     const lifecycle = lifecycleOf(provider)
     if (lifecycle === undefined || lifecycle.hasProject !== true) {
-      return bootstrap.ensure(provider, root, agent)
+      // No project stage (a runtime-only tool, or an external pack without
+      // per-project work): there is nothing to wait for.
+      return {
+        providerId: provider.id,
+        root,
+        gated: false,
+        get state() { return 'ready' },
+        settled: Promise.resolve('ready'),
+      }
     }
     const target = { provider, providerId: provider.id, name: displayName(provider), root, lifecycle }
     const task = recordAt(provider.id, root)
