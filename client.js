@@ -1,10 +1,11 @@
 /**
  * Context Enhance — client half.
  *
- * A Settings section ("Context enhance") listing every provider the Host
- * catalog loaded. One switch per provider toggles its MCP server and skills
- * together. The page talks to its own authenticated Host routes
- * (/api/context-enhance/*); the Host owns persistence and registration.
+ * A full-page left-sidebar entry ("Context enhance") and a Settings shortcut,
+ * both listing every provider the Host catalog loaded. One switch per provider
+ * toggles its MCP server and skills together. The page talks to its own
+ * authenticated Host routes (/api/context-enhance/*); the Host owns persistence
+ * and registration.
  */
 window.__ModuleLoader__.load({
   id: '@morning-start/dsh-context-enhance',
@@ -169,6 +170,13 @@ window.__ModuleLoader__.load({
   font-family: var(--dsw-font-family, inherit);
   font-size: 14px;
   line-height: 22px;
+}
+.ce-main {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 18px 22px 28px;
 }
 .ce-header { display: flex; flex-direction: column; gap: 6px; }
 .ce-title { margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; }
@@ -713,6 +721,14 @@ window.__ModuleLoader__.load({
             ? provider.presentation
             : {}
           const scopeBadge = pick(presentation.badge, lang) || provider.scope
+          // New hosts report `mcpTransport` explicitly (null for skills-only).
+          // Older hosts omit it; fall back to the scope so their MCP cards keep
+          // their badge while the plugin is hot-reloaded before the host.
+          const hasMcp = provider.mcpTransport === null
+            ? false
+            : provider.mcpTransport !== undefined
+              ? true
+              : provider.scope !== 'skills'
           const category = provider.category && typeof provider.category === 'object'
             ? provider.category
             : null
@@ -768,7 +784,7 @@ window.__ModuleLoader__.load({
                 className: 'ce-badge ce-badge-risk',
                 'data-risk': risk.id,
               }, pick(risk.label, lang) || risk.id)),
-              ...(provider.mcpTransport ? [h('span', { key: 'mcp', className: 'ce-badge' }, 'MCP')] : []),
+              ...(hasMcp ? [h('span', { key: 'mcp', className: 'ce-badge' }, 'MCP')] : []),
               h('span', { key: 'skills', className: 'ce-badge' }, t('badge.skills', { count: provider.skills.length })),
             ]),
             h('p', { key: 'desc', className: 'ce-card-desc' }, description),
@@ -983,6 +999,24 @@ window.__ModuleLoader__.load({
         const t = locale.bind(NS)
         const Page = createSettingsPage({ locale, t })
         const NavIcon = createNavIcon(React)
+
+        // Full-page entry in the left sidebar; the settings section below stays
+        // as a shortcut for users who open Settings first.
+        function ContextEnhanceMain() {
+          return h('div', { className: 'ce-main' }, h(Page))
+        }
+        slots.inject('main', () => slots.register({
+          name: 'main',
+          key: ENTRY_ID,
+        }, ContextEnhanceMain))
+
+        slots.inject('sidebar.panellist', () => slots.register({
+          name: 'sidebar.panellist',
+          id: ENTRY_ID,
+          order: 55,
+          label: () => t('nav.title'),
+          locale: NS,
+        }, NavIcon))
 
         slots.inject('settings.section', () => slots.register({
           name: 'settings.section',

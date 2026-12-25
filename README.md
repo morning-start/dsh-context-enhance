@@ -17,7 +17,7 @@ Context Mode 这类"减少输出"的项目，以及 Context7、DeepWiki 这类�
 | **会话级**（`scope: "session"`） | 打开开关不启动进程；每个 **live 会话**首次发起模型回合时启动自己的实例（cwd 为该会话工作目录），不同会话不共享；会话结束即停止。适合进程内有 session id 状态的 Provider。 | Context Mode |
 | **纯技能**（`scope: "skills"`） | 打开开关只注册/注销技能，不启动 MCP 进程、不占用 serverName；只用于直接改善上下文选择、组织、压缩或使用的 skill pack。 | Context Engineering |
 
-- 设置页：**设置 → 上下文增强**（Settings → Context enhance）
+- 入口：左侧导航 **上下文增强**（完整页面）+ **设置 → 上下文增强**（快捷入口）
 - 配置持久化：当前 profile 的 Cordis patch（`enabled`）
 - 全局与项目级实例在最后一个使用者释放后空闲 5 分钟自动回收；会话级实例随会话释放立即停止；Provider 关闭或插件卸载时立即全部停止
 
