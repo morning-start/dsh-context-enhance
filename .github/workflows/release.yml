@@ -127,11 +127,15 @@ jobs:
           # in the asset name would 404 at the next release.
           asset=$(node -p "require('./package.json').name.replace(/^@[^/]+\//, '')")
           cp /tmp/pack-root/*.tgz "dist/$asset.tgz"
+          # GITHUB_ENV only reaches later steps, so keep local variables for the
+          # check below as well as exporting them for the publish step.
+          sdk_tgz=$(ls /tmp/pack-sdk/*.tgz | head -n 1)
+          root_tgz=$(ls /tmp/pack-root/*.tgz | head -n 1)
           echo "ASSET=dist/$asset.tgz" >> "$GITHUB_ENV"
-          echo "SDK_TGZ=$(ls /tmp/pack-sdk/*.tgz | head -n 1)" >> "$GITHUB_ENV"
-          echo "ROOT_TGZ=$(ls /tmp/pack-root/*.tgz | head -n 1)" >> "$GITHUB_ENV"
+          echo "SDK_TGZ=$sdk_tgz" >> "$GITHUB_ENV"
+          echo "ROOT_TGZ=$root_tgz" >> "$GITHUB_ENV"
           # The root tarball must depend on a concrete SDK version, never on workspace:.
-          tar -xOf "$ROOT_TGZ" package/package.json | grep -q '"@morning-start/dsh-context-enhance-sdk": "\^' \
+          tar -xOf "$root_tgz" package/package.json | grep -q '"@morning-start/dsh-context-enhance-sdk": "\^' \
             || { echo "::error::root tarball did not resolve the workspace SDK dependency"; exit 1; }
 
       # Credential, in order of preference:
