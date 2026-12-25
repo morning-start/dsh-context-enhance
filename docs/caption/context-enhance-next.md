@@ -12,7 +12,7 @@
 - [x] 2. 新增 DeepWiki Provider（`providers/deepwiki`：global streamable-http、augment、无凭据 + skill），catalog/check 覆盖 | check: `pnpm run check && pnpm test` — entry 3
 - [x] 3. 新增 Context7 Provider（`providers/context7`：global streamable-http、augment、API key 可选/headers 凭据说明 + skill） | deps: 2 | check: `pnpm run check && pnpm test` — entry 4
 - [x] 4. Sidegraph 启用 `toolLoading: "on-demand"`，14 个技能/文档说明先 `load_tools`，记录真实宿主验证结果 | check: `pnpm run check && pnpm test` + 宿主探测 — entry 2
-- [ ] 5. 支持 skill-only Provider（无 MCP 声明）并加入 `context-engineering` skill pack，catalog/check 通过 | deps: 1 | check: `pnpm run check && pnpm test`
+- [x] 5. 支持 skill-only Provider（无 MCP 声明）并加入 `context-engineering` skill pack，catalog/check 通过 | deps: 1 | check: `pnpm run check && pnpm test` — entry 6
 - [x] 6. guard Provider：按上游可验证性在 Semgrep / ast-grep 中二选一实现，或记录上游不可验证并延后 | check: `pnpm run check && pnpm test` + 上游探测 — entry 5
 
 ## Dispatch
@@ -63,3 +63,11 @@
 - Did: 新增 `providers/semgrep/**`、`builtin/tools/semgrep.js`；改 `builtin/tools/index.js`；更新 `README.md`、`AGENTS.md`、`catalog.test.mjs`、`contracts.test.mjs`、`host-tools.test.mjs`、`lifecycle.test.mjs`。
 - Evidence: `pnpm run check` → exit 0，`OK: 7 providers, 20 skills`；`pnpm test` → 134 pass / 0 fail（含 conformance 遍历全部 Provider、machine 前置检查与 catalog 断言）。上游探测记录：`semgrep==1.190.0` 的 `mcp` 依赖、`semgrep mcp` 子命令与 Windows wheel；未安装/未运行 semgrep 本身。
 - Outcome: done（Semgrep 的 `uvx` 首次下载、真实 stdio 握手、工具列表与扫描调用未实跑；记入未验证项）。
+
+## 6. skill-only Provider 与 Context Engineering
+
+- Saw: catalog 要求每个 Provider 必须有 `mcp`，没有“只有 skills”的加载路径；`provider-pack` 的 scope 只有 global/project/session，`managed` 包强制要求 MCP；`conformance` 同样强制 managed 有 MCP；`AGENTS` 仍写着纯 skill 需先给 SDK 加支持。现有 global 卡片的文案与 `MCP connected` 语义也不适合无进程 Provider。
+- Decided: 新增独立 `scope: "skills"` 策略（`packages/sdk/src/scopes/skills.js`）：只注册/注销 skills，不启动进程、不占 serverName、不建 idle timer；卡片 badge/ready 文案为「技能 / 技能可用」。`catalog` 允许 `scope: "skills"` 时省略 `mcp`，但禁止声明 MCP 与缺失 skills；`provider-pack` / `conformance` 增加 skills-only 形态（`kind: "managed"`、scope `skills`、必须有 skills、禁止 MCP）；新增 `providers/context-engineering`（provider.json + 原创 `context-engineering` 工作流 skill，不复制外部仓库正文）。
+- Did: 新增 `packages/sdk/src/scopes/skills.js`、`providers/context-engineering/**`；改 `scopes/index.js`、`catalog.js`、`integration/provider-pack.js`、`testing/conformance.js`、`hub.test.mjs`、`catalog.test.mjs`、`contracts.test.mjs`、`README.md`、`docs/PROVIDERS.md`、`AGENTS.md`。
+- Evidence: `pnpm run check` → exit 0，`OK: 8 providers, 21 skills`；`pnpm test` → 135 pass / 0 fail（新增 hub 测试确认启用只注册技能、无 MCP 注册，关闭后注销；conformance 现在遍历含 skills-only 的全部 Provider；catalog 断言 scope/无 mcp/技能名）。
+- Outcome: done（真实 DSH 设置页中该纯技能 Provider 的卡片展示与开关未点验；单测覆盖注册/注销与无进程路径，记入未验证项）。

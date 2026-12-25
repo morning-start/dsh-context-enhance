@@ -1,6 +1,7 @@
 # 添加一个 Provider
 
 Provider 是 `providers/` 下的一个目录；插件启动时读取它，并把它的 MCP 服务与技能注册到 DSH。
+只带技能、不带 MCP 的纯技能包使用 `scope: "skills"`，不会启动任何进程。
 **新增普通 Provider 不需要修改 Host / Client 代码**，也不需要执行 Provider 自带的代码。
 需要介入 DSH 工具执行（大文件读取、大结果替换等）的 Provider，在清单里引用插件内置的
 `toolPipeline` 适配器；适配器代码随本插件发布，不从 Provider 目录动态加载。
@@ -23,7 +24,7 @@ providers/
 | `id` | 是 | 必须与文件夹名一致；小写字母、数字、`-`。也是配置 `enabled` 的键 |
 | `name` | 是 | 显示名。字符串，或 `{ "en": "...", "zh": "..." }` |
 | `description` | 是 | 一句话说明「是什么 + 带来什么」。字符串或 `{ en, zh }` |
-| `scope` | 否 | 选择加载策略：内置 `"global"`（默认）、`"project"` 或 `"session"`；决定进程何时启动、工具/技能对哪些会话可见。卡片上的范围徽标（「全局」/「项目级」/「会话级」）与加载说明也由该策略提供 |
+| `scope` | 否 | 选择加载策略：内置 `"global"`（默认）、`"project"`、`"session"` 或 `"skills"`（纯技能，无 MCP）；决定进程何时启动、工具/技能对哪些会话可见。卡片上的范围徽标与加载说明也由该策略提供 |
 | `category` | 否 | Provider 类别：`augment`（默认，上下文增强）、`saving`（上下文节省）、`memory`、`guard`；设置页显示本地化类别徽标 |
 | `risks` | 否 | 风险标签数组，目前支持 `host-exec`（会在本机执行代码）；设置页显示红色风险徽标 |
 | `projectRoot` | 否 | 仅 `scope: "project"`：从会话工作目录向上解析项目根的方式——`"cwd"`（默认，直接使用 cwd）、`"git"`（最近的 `.git`）、`"serena"`（最近的 `.serena/project.yml` 或 `.git`）；找不到标记时回退到 cwd |
@@ -31,7 +32,7 @@ providers/
 | `upstreamVersion` | 否 | 适配/测试过的上游版本，卡片展示为 `适配版本 v…` |
 | `requirements` | 否 | 前置条件说明（字符串或 `{ en, zh }`），显示在卡片上 |
 | `serverName` | 否 | MCP 服务的基础名（默认 = `id`）；`[A-Za-z0-9_-]{1,32}`。全局 Provider 直接使用它（必要时 `-enhance` 备用名）；项目级与会话级实例为 `<serverName>-<12 位哈希>` |
-| `mcp` | 是 | 传给 `ctx.mcpManager.register()` 的条目，见下 |
+| `mcp` | 非 `skills` 必填 | 传给 `ctx.mcpManager.register()` 的条目，见下；`scope: "skills"` 时必须省略 |
 | `skills` | 否 | `{ "dir": "skills", "namePrefix": "sidegraph-" }`；扫描 `dir` 下每个含 `SKILL.md` 的子目录 |
 | `skillNote` | 否 | 注册每个技能时前置到正文的说明；支持 `{{server}}` 占位符（替换为本次实际 serverName 中的值） |
 | `toolPipeline` | 否 | 内置 DSH 工具管线适配器的 id；目前有 `"context-mode"` |
@@ -66,6 +67,11 @@ Host / Client 代码。**
   实例。要求 `mcp.transport === "stdio"`。适合进程内有 session id 状态、不能在多个会话间
   共享连接的 Provider（例如 Context Mode 的未适配宿主模式）。内置实现见
   `packages/sdk/src/scopes/session.js`。
+- **`skills`**：纯技能加载策略。Provider 不带 `mcp`，打开开关只把它的技能注册到全局层，
+  不启动任何进程、不占用 serverName、没有空闲回收；关闭开关或卸载插件时注销这些技能。
+  技能正文仍可使用 `{{server}}`（解析为 `serverName`，默认等于 id），但没有对应的 MCP 工具。
+  适合只交付工作流/指导、需要可独立开关的 skill pack；内置示例为
+  `providers/context-engineering`。
 
 ### 新增一种加载策略
 

@@ -5,7 +5,7 @@
 
 - npm：`@morning-start/dsh-context-enhance`（根 bundle）、`@morning-start/dsh-context-enhance-sdk`（SDK）
 - 本地目录名可能仍是 `dsh-context-lighten`
-- 内置 Provider：CodeGraph、Serena、Sidegraph、Context Mode、DeepWiki、Context7、Semgrep（guard）
+- 内置 Provider：CodeGraph、Serena、Sidegraph、Context Mode、DeepWiki、Context7、Semgrep（guard）、Context Engineering（纯技能）
 
 ## 与 dsh-context-forge 的职责边界
 
@@ -30,8 +30,8 @@ MCP 工具与 skills。相邻项目 `@morning-start/dsh-context-forge`（本地�
 
 - **外部工具，有自己的进程/索引/配置/开关** → 本仓 Provider：
   Context7、DeepWiki、GitMCP、Octocode、代码索引 MCP、Semgrep/ast-grep MCP 等。
-- **纯 skill / 工作流指导** → 本仓的 skill 层（当前 Provider 契约要求有 MCP 声明；
-  纯 skill 包要么先给 SDK 加 skill-only 支持，要么作为独立 DSH skill 存在），不要放进 forge 的算法层。
+- **纯 skill / 工作流指导** → 本仓的 `scope: "skills"` 纯技能 Provider（无 `mcp` 声明、
+  不启动进程；只注册技能、可独立开关），不要放进 forge 的算法层，也不要为它虚构一个 MCP server。
 - **会改写会话历史、写入 memory/claim、做召回注入或压缩算法的** → 归 context-forge，
   不要在本仓实现。当前本仓不写 digest、不拥有 claim store、不做自动提取/召回注入。
 - **工具层的省上下文**（拦截大文件读取、外置大工具结果、索引工具输出）→ 本仓的
@@ -60,7 +60,7 @@ MCP 工具与 skills。相邻项目 `@morning-start/dsh-context-forge`（本地�
 ## 本仓负责
 
 - `providers/<id>/provider.json` 与 `providers/<id>/skills/` 的发现、校验、加载
-- MCP 生命周期：`global` / `project` / `session`，懒启动、空闲回收、重连/重试、项目根解析
+- MCP 生命周期：`global` / `project` / `session`，懒启动、空闲回收、重连/重试、项目根解析；以及 `skills` 纯技能加载（无进程）
 - Provider 自动初始化：机器前置检查、索引/图谱/项目配置、安装授权、ledger/probe、`/enhance`
 - Provider skills 的注册、作用域隔离与按 Provider 开关
 - DSH 工具管线（`builtin/pipelines/`）：工具调用前拦截、结果外置索引、提示注入等 Provider 适配

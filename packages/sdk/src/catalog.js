@@ -107,14 +107,20 @@ function loadProvider(providerDir, id) {
   if (!SERVER_NAME_PATTERN.test(serverName)) {
     throw new Error(`provider "${id}" has an invalid serverName "${serverName}" (allowed: letters, digits, "_", "-", up to 32)`)
   }
-  const mcp = manifest.mcp
-  if (mcp === null || typeof mcp !== 'object' || Array.isArray(mcp)) {
-    throw new Error(`provider "${id}" has no "mcp" declaration`)
-  }
-  if (mcp.transport !== 'stdio' && mcp.transport !== 'streamable-http') {
-    throw new Error(`provider "${id}" mcp.transport must be "stdio" or "streamable-http"`)
-  }
   const scope = resolveScope(manifest.scope, id)
+  const mcp = manifest.mcp
+  if (scope === 'skills') {
+    if (mcp !== undefined && mcp !== null) {
+      throw new Error(`provider "${id}" uses scope "skills" but declares an MCP server; skill-only providers must omit "mcp"`)
+    }
+  } else {
+    if (mcp === null || typeof mcp !== 'object' || Array.isArray(mcp)) {
+      throw new Error(`provider "${id}" has no "mcp" declaration`)
+    }
+    if (mcp.transport !== 'stdio' && mcp.transport !== 'streamable-http') {
+      throw new Error(`provider "${id}" mcp.transport must be "stdio" or "streamable-http"`)
+    }
+  }
   const definition = defaultScopeDefinitions.find(candidate => candidate.id === scope)
   const scopeFields = typeof definition?.normalizeManifest === 'function'
     ? definition.normalizeManifest(manifest, id)
@@ -146,6 +152,9 @@ function loadProvider(providerDir, id) {
     throw new Error(`provider "${id}" bootstrap must be a lowercase lifecycle id (letters, digits, "-")`)
   }
   const skills = loadSkills(providerDir, id, manifest)
+  if (scope === 'skills' && skills.length === 0) {
+    throw new Error(`provider "${id}" uses scope "skills" but declares no skills`)
+  }
 
   return {
     id,
@@ -195,10 +204,10 @@ export function loadCatalog(rootDir) {
     try {
       if (!PROVIDER_ID_PATTERN.test(id)) throw new Error(`invalid provider id "${id}" (allowed: lowercase letters, digits, "-")`)
       const provider = loadProvider(join(providersDir, id), id)
-      if (seenServers.has(provider.serverName)) {
+      if (provider.mcp !== undefined && seenServers.has(provider.serverName)) {
         throw new Error(`serverName "${provider.serverName}" is already used by provider "${seenServers.get(provider.serverName)}"`)
       }
-      seenServers.set(provider.serverName, id)
+      if (provider.mcp !== undefined) seenServers.set(provider.serverName, id)
       providers.push(provider)
     } catch (error) {
       problems.push({ id, message: messageOf(error) })

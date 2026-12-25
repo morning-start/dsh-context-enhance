@@ -1,0 +1,20 @@
+{
+  "id": "context-engineering",
+  "name": {
+    "en": "Context Engineering",
+    "zh": "上下文工程"
+  },
+  "description": {
+    "en": "Skills-only pack: a workflow for choosing high-signal context, layering project rules, and keeping working state fresh across a task. Registers no MCP server or process.",
+    "zh": "纯技能包：一套选择高信号上下文、分层管理项目规则并在任务过程中保持工作状态新鲜的工作流。不注册 MCP 服务器或进程。"
+  },
+  "scope": "skills",
+  "category": "augment",
+  "requirements": {
+    "en": "Skills-only provider: no MCP server, no process and no external tools. Installs only workflow guidance; memory and history compression remain with their own owners.",
+    "zh": "纯技能 Provider：没有 MCP 服务器、子进程或外部工具，只安装工作流指导；记忆与历史压缩仍由各自的负责方处理。"
+  },
+  "skills": {
+    "dir": "skills"
+  }
+}

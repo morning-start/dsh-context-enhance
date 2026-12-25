@@ -10,7 +10,7 @@ import { buildMcpEntry } from '../src/scopes/shared.js'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 
-test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, DeepWiki, Context7, and Semgrep with their skills', () => {
+test('shipped catalog loads the built-in providers and their skills', () => {
   const { providers, problems } = loadCatalog(root)
   assert.deepEqual(problems, [])
   const codegraph = providers.find(provider => provider.id === 'codegraph')
@@ -19,12 +19,14 @@ test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, DeepWiki
   const deepwiki = providers.find(provider => provider.id === 'deepwiki')
   const context7 = providers.find(provider => provider.id === 'context7')
   const semgrep = providers.find(provider => provider.id === 'semgrep')
+  const contextEngineering = providers.find(provider => provider.id === 'context-engineering')
   assert.ok(codegraph)
   assert.ok(sidegraph)
   assert.ok(serena)
   assert.ok(deepwiki)
   assert.ok(context7)
   assert.ok(semgrep)
+  assert.ok(contextEngineering)
   assert.equal(codegraph.serverName, 'codegraph')
   assert.deepEqual(codegraph.skills.map(skill => skill.name), ['codegraph-explore'])
   assert.equal(sidegraph.skills.length, 14)
@@ -84,6 +86,12 @@ test('shipped catalog loads CodeGraph, Serena, Sidegraph, Context Mode, DeepWiki
   assert.deepEqual(semgrep.mcp.args.slice(-2), ['semgrep', 'mcp'])
   assert.equal(semgrep.mcp.toolLoading, 'on-demand')
   assert.deepEqual(semgrep.skills.map(skill => skill.name), ['semgrep-scan'])
+
+  assert.equal(contextEngineering.scope, 'skills')
+  assert.equal(contextEngineering.category, 'augment')
+  assert.equal(contextEngineering.mcp, undefined)
+  assert.equal(contextEngineering.serverName, 'context-engineering')
+  assert.deepEqual(contextEngineering.skills.map(skill => skill.name), ['context-engineering'])
 })
 
 test('hyphenated MCP tool placeholders and hosted credential templates are preserved', () => {

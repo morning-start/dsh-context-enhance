@@ -357,6 +357,28 @@ test('the global instance is shared across sessions and stops after the idle TTL
   }
 })
 
+test('a skills-only provider registers its skill without starting an MCP server', async () => {
+  const env = createEnv()
+  try {
+    env.hub.start()
+    let state = await env.hub.setEnabled('context-engineering', true)
+    let view = state.providers.find(provider => provider.id === 'context-engineering')
+    assert.equal(view.phase, 'ready')
+    assert.equal(view.toolCount, null)
+    assert.equal(view.mcpSource, null)
+    assert.equal(env.registered.size, 0, 'no MCP process was started')
+    assert.equal(env.globalSkills.has('context-engineering'), true)
+    assert.equal(view.presentation.badge.en, 'Skills')
+
+    state = await env.hub.setEnabled('context-engineering', false)
+    view = state.providers.find(provider => provider.id === 'context-engineering')
+    assert.equal(view.phase, 'off')
+    assert.equal(env.globalSkills.has('context-engineering'), false)
+  } finally {
+    await env.dispose()
+  }
+})
+
 test('an active external server with the wanted name is reused and never removed by the hub', async () => {
   const env = createEnv({ serverList: [{ name: 'codegraph' }] })
   env.hub.start()

@@ -96,8 +96,20 @@ export function checkProviderPack(packOrSpec) {
     findings.push(finding('pack/lifecycle-optional', 'pass', 'no lifecycle declared (allowed for both managed and external packs)', 'lifecycle'))
   }
 
-  if (runtime.kind === 'managed') {
-    const mcp = pack.runtime.mcp ?? pack.manifest.mcp
+  const mcp = pack.runtime.mcp ?? pack.manifest.mcp
+  if (runtime.scope === 'skills') {
+    const skills = Array.isArray(pack.runtime.skills)
+      ? pack.runtime.skills
+      : Array.isArray(pack.manifest.skills) ? pack.manifest.skills : []
+    findings.push(finding(
+      'pack/skill-only',
+      mcp === undefined && skills.length > 0 ? 'pass' : 'fail',
+      mcp === undefined && skills.length > 0
+        ? 'skills-only pack declares skills and no MCP server'
+        : 'skills-only pack must declare skills and omit MCP',
+      'runtime.skills',
+    ))
+  } else if (runtime.kind === 'managed') {
     findings.push(finding('pack/managed-mcp', mcp !== null && typeof mcp === 'object' && !Array.isArray(mcp) ? 'pass' : 'fail', 'managed pack declares an MCP server', 'runtime.mcp'))
     if (runtime.scope !== 'global') {
       findings.push(finding('pack/managed-transport', mcp?.transport === 'stdio' ? 'pass' : 'fail', 'project/session managed packs use the stdio transport', 'runtime.mcp.transport'))

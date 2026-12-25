@@ -106,6 +106,7 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 | **DeepWiki** | 上下文增强 | 全局 | `https://mcp.deepwiki.com/mcp`（streamable-http） | 1 个使用技能：`deepwiki-usage` | 免费远程 MCP，无需凭据或本地安装；仅公开 GitHub 仓库，需要网络 |
 | **Context7** | 上下文增强 | 全局 | `https://mcp.context7.com/mcp`（streamable-http） | 1 个使用技能：`context7-usage` | 免费托管 MCP，无需凭据或本地安装；API key 可选（更高限额）；需要网络 |
 | **Semgrep** 1.190.0 | 护栏 | 项目级 | `uvx --from semgrep==1.190.0 --python 3.13 semgrep mcp`（stdio）；工具按需加载，先调用 `mcp__<server>__load_tools` | 1 个使用技能：`semgrep-scan` | `uv/uvx`；首次使用拉取固定版本 Semgrep；本地扫描无需账号，平台类工具需要宿主提供 `SEMGREP_APP_TOKEN` |
+| **Context Engineering** | 上下文增强 | 纯技能 | 无 MCP / 无进程 | 1 个原创工作流技能：`context-engineering` | 只注册技能；不提供记忆写入、历史压缩或外部工具 |
 
 清单与文案见 [providers/codegraph/provider.json](providers/codegraph/provider.json)、
 [providers/serena/provider.json](providers/serena/provider.json)、
@@ -113,7 +114,8 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 [providers/context-mode/provider.json](providers/context-mode/provider.json)、
 [providers/deepwiki/provider.json](providers/deepwiki/provider.json)、
 [providers/context7/provider.json](providers/context7/provider.json)、
-[providers/semgrep/provider.json](providers/semgrep/provider.json)。
+[providers/semgrep/provider.json](providers/semgrep/provider.json)、
+[providers/context-engineering/provider.json](providers/context-engineering/provider.json)。
 
 **关于"技能"来源**
 

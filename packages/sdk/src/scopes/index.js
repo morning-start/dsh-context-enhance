@@ -24,12 +24,14 @@
 import { createGlobalScope, globalScopeId } from './global.js'
 import { createProjectScope, normalizeProjectManifest, projectScopeId } from './project.js'
 import { createSessionScope, normalizeSessionManifest, sessionScopeId } from './session.js'
+import { createSkillsScope, skillsScopeId } from './skills.js'
 
 /** Built-in loading strategies, in reconciliation order. */
 export const defaultScopeDefinitions = [
   { id: globalScopeId, create: createGlobalScope },
   { id: projectScopeId, create: createProjectScope, normalizeManifest: normalizeProjectManifest },
   { id: sessionScopeId, create: createSessionScope, normalizeManifest: normalizeSessionManifest },
+  { id: skillsScopeId, create: createSkillsScope },
 ]
 
 /** Scope ids accepted in provider.json. */

@@ -8,12 +8,13 @@
  *     id: 'my-tool',
  *     manifest: { name, description, scope?, category?, risks?, requirements?, ... },
  *     lifecycle: defineToolLifecycle({ ... }),     // the same kit contract used standalone
- *     runtime: { kind: 'managed' | 'external', scope: 'global' | 'project' | 'session', mcp?, skills? },
+ *     runtime: { kind: 'managed' | 'external', scope: 'global' | 'project' | 'session' | 'skills', mcp?, skills? },
  *     hostTools: { 'my-cli': defineHostTool({ ... }) }, // machine prerequisites this pack owns
  *     presentation: { ... },                        // optional card copy
  *   })
  *
  * `managed`: CE registers the MCP instance and skills for the pack.
+ * `scope: 'skills'`: skills-only provider; no MCP, no process.
  * `external`: the plugin keeps its own MCP/skills; CE only tracks its setup
  * state and exposes `ensureReady` / `setupStatus`.
  *
@@ -28,8 +29,8 @@ import { defineHostTool, isHostTool } from '../kit/contracts/host-tool.js'
 const PACK_MARK = Symbol.for('@morning-start/dsh-context-enhance.provider-pack')
 const PACK_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
 const PACK_RUNTIME_KINDS = new Set(['managed', 'external'])
-const PACK_SCOPES = new Set(['global', 'project', 'session'])
-const PACK_RUNTIME_SCOPES = new Set(['global', 'project', 'session', 'external'])
+const PACK_SCOPES = new Set(['global', 'project', 'session', 'skills'])
+const PACK_RUNTIME_SCOPES = new Set(['global', 'project', 'session', 'skills', 'external'])
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
 
 function isPlainObject(value) {
@@ -80,7 +81,7 @@ function normalizeHostTools(hostTools, id) {
  * @param {string} spec.id
  * @param {object} [spec.manifest]
  * @param {object} [spec.lifecycle] output of defineToolLifecycle (or its raw spec)
- * @param {{ kind?: 'managed'|'external', scope?: 'global'|'project'|'session', mcp?: object, skills?: unknown[] }} [spec.runtime]
+ * @param {{ kind?: 'managed'|'external', scope?: 'global'|'project'|'session'|'skills', mcp?: object, skills?: unknown[] }} [spec.runtime]
  * @param {object|Array|Map<string, object>} [spec.hostTools] host tool definitions owned by the pack
  * @param {object} [spec.presentation]
  */
@@ -102,13 +103,25 @@ export function defineProviderPack(spec) {
   }
   const scope = runtime.scope ?? manifest.scope ?? 'global'
   if (!PACK_SCOPES.has(scope)) {
-    throw new TypeError(`provider pack "${id}" runtime.scope must be one of: global, project, session`)
+    throw new TypeError(`provider pack "${id}" runtime.scope must be one of: global, project, session, skills`)
   }
-  if (kind === 'managed' && runtime.mcp === undefined && manifest.mcp === undefined) {
+  const skillOnly = scope === 'skills'
+  if (skillOnly && kind !== 'managed') {
+    throw new TypeError(`provider pack "${id}" skill-only scope must use runtime.kind "managed"`)
+  }
+  if (skillOnly && (runtime.mcp !== undefined || manifest.mcp !== undefined)) {
+    throw new TypeError(`provider pack "${id}" uses scope "skills" but declares an MCP server; omit MCP`)
+  }
+  if (skillOnly) {
+    const skills = runtime.skills ?? manifest.skills
+    if (!Array.isArray(skills) || skills.length === 0) {
+      throw new TypeError(`provider pack "${id}" uses scope "skills" but declares no skills`)
+    }
+  } else if (kind === 'managed' && runtime.mcp === undefined && manifest.mcp === undefined) {
     throw new TypeError(`provider pack "${id}" is managed but declares no MCP server (runtime.mcp or manifest.mcp)`)
   }
   const mcp = runtime.mcp ?? manifest.mcp
-  if (kind === 'managed') {
+  if (kind === 'managed' && !skillOnly) {
     if (mcp === null || typeof mcp !== 'object' || Array.isArray(mcp)) {
       throw new TypeError(`provider pack "${id}" mcp must be an object`)
     }
