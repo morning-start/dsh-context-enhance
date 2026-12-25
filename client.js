@@ -213,19 +213,19 @@ window.__ModuleLoader__.load({
   padding: 0 7px;
   border: .5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border));
   border-radius: 999px;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-primary, currentColor);
   font-size: 11px;
   line-height: 18px;
   white-space: nowrap;
 }
 .ce-badge-scope {
   border-color: currentColor;
-  color: var(--dsw-alias-brand-text, var(--dsw-alias-brand-primary));
+  color: var(--dsw-alias-label-primary, currentColor);
   font-weight: 500;
 }
 .ce-badge-category {
   border-color: currentColor;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-primary, currentColor);
   font-weight: 500;
 }
 .ce-badge-category[data-category='saving'] { color: var(--dsw-alias-state-success-primary, #22946e); }
