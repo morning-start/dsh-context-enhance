@@ -4,16 +4,18 @@
 > 本地目录名可能仍叫 `dsh-context-lighten`；npm 包名、DSH 插件行 id、设置命名空间与设置页
 > 接口为 `dsh-context-enhance` / `context-enhance`。
 
-DeepSeek Harness（DSH）的**上下文能力 Provider 中心**。把 CodeGraph、Sidegraph、Serena 这类
-"给会话补上下文"的项目和 Context Mode 这类"减少进入上下文窗口的输出"的项目做成可勾选的
-Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节省 / …）和一种**加载策略**
-（全局 / 项目级 / 会话级），卡片上的标签与加载说明由清单和策略一并提供：
+DeepSeek Harness（DSH）的**上下文能力 Provider 中心**。只接入能补明确上下文缺口、或减少
+进入上下文窗口的输出的项目：CodeGraph、Sidegraph、Serena 这类"给会话补上下文"的项目，
+Context Mode 这类"减少输出"的项目，以及 Context7、DeepWiki 这类补文档知识的项目。
+每个 Provider 有一个**类别**和一种**加载策略**（全局 / 项目级 / 会话级 / 纯技能），
+卡片上的标签与加载说明由清单和策略一并提供：
 
 | 标签 | 含义 | 内置示例 |
 |---|---|---|
 | **全局**（`scope: "global"`） | 全局只保留**一个** MCP 实例。**打开开关不启动进程**；启用后，当某个会话首次发起模型回合时才懒启动，所有会话共享；空闲 5 分钟后回收。适合一个进程就能服务任意仓库的工具（例如接受 `projectPath` 的 CodeGraph）。 | CodeGraph |
 | **项目级**（`scope: "project"`） | 打开开关**不启动任何进程**；会话首次发起模型回合时按项目根启动，**每个项目根目录一个 MCP 进程**；同一项目的多个会话共享它，不同项目各有独立实例且互相看不到对方的工具与技能。 | Sidegraph、Serena |
 | **会话级**（`scope: "session"`） | 打开开关不启动进程；每个 **live 会话**首次发起模型回合时启动自己的实例（cwd 为该会话工作目录），不同会话不共享；会话结束即停止。适合进程内有 session id 状态的 Provider。 | Context Mode |
+| **纯技能**（`scope: "skills"`） | 打开开关只注册/注销技能，不启动 MCP 进程、不占用 serverName；只用于直接改善上下文选择、组织、压缩或使用的 skill pack。 | Context Engineering |
 
 - 设置页：**设置 → 上下文增强**（Settings → Context enhance）
 - 配置持久化：当前 profile 的 Cordis patch（`enabled`）
@@ -44,8 +46,9 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 - **按 Provider 开关**：每张卡片一个开关，同时管理该项目的 MCP 服务与技能组。
 - **原始仓库 / 官网入口**：卡片标题旁有一个外链图标，指向清单的 `homepage`，在新标签页打开；
   图标带本地化的 `aria-label` 与悬停提示。
-- **类别 / 风险标签**：清单的 `category` 决定类别徽标（上下文增强 / 上下文节省 / 记忆 /
-  护栏），`risks` 决定红色风险徽标（如「执行本机代码」）；标签中英双语由 Host 随状态返回。
+- **类别 / 风险标签**：清单的 `category` 决定类别徽标（上下文增强 / 上下文节省 / 记忆；
+  `guard` 枚举仅为兼容保留，当前不提供 guard Provider），`risks` 决定红色风险徽标
+  （如「执行本机代码」）；标签中英双语由 Host 随状态返回。
 - **标签随策略走**：范围徽标（全局 / 项目级 / 会话级）、等待与就绪状态文案都在策略的 `presentation`
   里（中英双语），随 `state.providers[].presentation` 返回；设置页只负责渲染，不再按
   `scope` 硬编码文案。项目级与会话级都不需要在设置页填目录。
@@ -105,7 +108,6 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 | **Context Mode** 2.2.24 | 上下文节省 | 会话级 | `npx --yes context-mode@2.2.24 server --agent gemini`（stdio；DSH 工具管线适配） | 1 个原创使用技能：`context-mode-usage` | Node ≥ 24.15.0 与 `npx`；首次使用拉取 npm 包；`ctx_execute` 会在本机执行代码 |
 | **DeepWiki** | 上下文增强 | 全局 | `https://mcp.deepwiki.com/mcp`（streamable-http） | 1 个使用技能：`deepwiki-usage` | 免费远程 MCP，无需凭据或本地安装；仅公开 GitHub 仓库，需要网络 |
 | **Context7** | 上下文增强 | 全局 | `https://mcp.context7.com/mcp`（streamable-http） | 1 个使用技能：`context7-usage` | 免费托管 MCP，无需凭据或本地安装；API key 可选（更高限额）；需要网络 |
-| **Semgrep** 1.190.0 | 护栏 | 项目级 | `uvx --from semgrep==1.190.0 --python 3.13 semgrep mcp`（stdio）；工具按需加载，先调用 `mcp__<server>__load_tools` | 1 个使用技能：`semgrep-scan` | `uv/uvx`；首次使用拉取固定版本 Semgrep；本地扫描无需账号，平台类工具需要宿主提供 `SEMGREP_APP_TOKEN` |
 | **Context Engineering** | 上下文增强 | 纯技能 | 无 MCP / 无进程 | 1 个原创工作流技能：`context-engineering` | 只注册技能；不提供记忆写入、历史压缩或外部工具 |
 
 清单与文案见 [providers/codegraph/provider.json](providers/codegraph/provider.json)、
@@ -114,7 +116,6 @@ Provider。每个 Provider 有一个**类别**（上下文增强 / 上下文节�
 [providers/context-mode/provider.json](providers/context-mode/provider.json)、
 [providers/deepwiki/provider.json](providers/deepwiki/provider.json)、
 [providers/context7/provider.json](providers/context7/provider.json)、
-[providers/semgrep/provider.json](providers/semgrep/provider.json)、
 [providers/context-engineering/provider.json](providers/context-engineering/provider.json)。
 
 **关于"技能"来源**

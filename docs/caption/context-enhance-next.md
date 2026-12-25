@@ -92,3 +92,11 @@
   - Semgrep 的首次 `uvx` 下载、stdio 握手、工具列表与扫描调用（上游探测确认包/命令/Windows wheel；本机未安装、未启动）。
   - 纯技能 Provider 在 DSH 设置页的真实卡片/开关交互（单测覆盖注册、注销与无进程路径）。
 - Commits: `1246c3b`（自动重试）、`2434ebb`（Sidegraph on-demand）、`141406d`（DeepWiki）、`4fcbe99`（Context7 + 凭据/占位符）、`200852b`（Semgrep）、`9c7f149`（skill-only + Context Engineering）；未改版本号、未打 tag、未推送。
+
+## 7. 目标纠正：移除 Semgrep guard
+
+- Saw: 用户纠正本仓目标是**上下文增强**，不是支持任意 MCP/skill；Guard/安全扫描、GitHub/Jira/数据库/浏览器自动化等业务工具不属于这个目标。Semgrep 虽然按当时 plan 完成，但属于 guard，不是上下文增益；GitHub MCP 从未写入代码。
+- Decided: 删除 Semgrep Provider、`builtin/tools/semgrep.js` 生命周期与所有运行时/测试/README/AGENTS 引用；保留 DeepWiki、Context7、自动重连、Sidegraph on-demand 与 `context-engineering` 纯技能（都是上下文来源/形态/成本或生命周期），并在 AGENTS/README/PROVIDERS 写明“只接有上下文增益的能力；不收业务工具与 guard Provider”。
+- Did: 删除 `providers/semgrep/**`、`builtin/tools/semgrep.js`；移除 `builtin/tools/index.js` 注册；清理 `catalog.test.mjs`、`contracts.test.mjs`、`host-tools.test.mjs`、`lifecycle.test.mjs`、README 的 Semgrep 断言/条目；收紧 AGENTS 与 README 的准入规则。
+- Evidence: `pnpm run check` → exit 0，`OK: 7 providers, 20 skills`；`pnpm test` → 135 pass / 0 fail；`git grep -i semgrep`（排除本 ledger）无匹配。
+- Outcome: done。当前内置 Provider：CodeGraph、Serena、Sidegraph、Context Mode、DeepWiki、Context7、Context Engineering；没有安装或启动过 Semgrep 进程，本次删除的是仓库内的 Provider 定义及引用。

@@ -25,7 +25,7 @@ providers/
 | `name` | 是 | 显示名。字符串，或 `{ "en": "...", "zh": "..." }` |
 | `description` | 是 | 一句话说明「是什么 + 带来什么」。字符串或 `{ en, zh }` |
 | `scope` | 否 | 选择加载策略：内置 `"global"`（默认）、`"project"`、`"session"` 或 `"skills"`（纯技能，无 MCP）；决定进程何时启动、工具/技能对哪些会话可见。卡片上的范围徽标与加载说明也由该策略提供 |
-| `category` | 否 | Provider 类别：`augment`（默认，上下文增强）、`saving`（上下文节省）、`memory`、`guard`；设置页显示本地化类别徽标 |
+| `category` | 否 | Provider 类别：`augment`（默认，上下文增强）、`saving`（上下文节省）、`memory`、`guard`（仅为兼容保留，当前不新增 guard Provider）；设置页显示本地化类别徽标 |
 | `risks` | 否 | 风险标签数组，目前支持 `host-exec`（会在本机执行代码）；设置页显示红色风险徽标 |
 | `projectRoot` | 否 | 仅 `scope: "project"`：从会话工作目录向上解析项目根的方式——`"cwd"`（默认，直接使用 cwd）、`"git"`（最近的 `.git`）、`"serena"`（最近的 `.serena/project.yml` 或 `.git`）；找不到标记时回退到 cwd |
 | `homepage` | 否 | 上游仓库或官网地址；设置页卡片标题旁显示外链图标，点击在新标签页打开 |

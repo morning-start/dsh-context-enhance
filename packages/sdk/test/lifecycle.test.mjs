@@ -66,12 +66,6 @@ test('lifecycle contract: each tool declares only the stages it has; Context Mod
   assert.equal(contextMode.gated, false)
   assert.deepEqual([...contextMode.requires], ['node', 'npx'])
 
-  const semgrep = toolLifecycleOf(providerOf('semgrep'))
-  assert.equal(semgrep, toolLifecycles.semgrep)
-  assert.equal(semgrep.hasProject, false)
-  assert.equal(semgrep.run, undefined)
-  assert.deepEqual([...semgrep.requires], ['uv'])
-
   assert.equal(toolLifecycleOf({ id: 'unknown-provider' }), undefined)
   assert.equal(toolLifecycleOf(null), undefined)
 })
